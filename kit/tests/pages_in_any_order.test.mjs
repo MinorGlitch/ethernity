@@ -17,6 +17,27 @@ import { blake2b256 } from "../lib/blake2b.js";
 import { encodeCbor } from "../lib/cbor.js";
 import { buildFrame, createStore, encodeZBase32, toUnpaddedBase64 } from "./protocol_test_data.mjs";
 
+test("shared recovery input vectors", async (t) => {
+  const { kit_payload_cases, kit_shard_cases } = JSON.parse(
+    readFileSync(
+      new URL("../../tests/fixtures/recovery_parse_vectors.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.equal(kit_payload_cases.length, 4);
+  assert.equal(kit_shard_cases.length, 3);
+  for (const vector of [...kit_payload_cases, ...kit_shard_cases]) {
+    await t.test(vector.name, () => {
+      const parse = () => parsePages(createInitialState(), vector.input);
+      if (vector.expect_error_contains) {
+        assert.throws(parse, (error) => String(error).includes(vector.expect_error_contains));
+      } else {
+        assert.equal(parse(), vector.expect_added);
+      }
+    });
+  }
+});
+
 const PUB = new Uint8Array(32).fill(7);
 
 function backup(...bytes) {

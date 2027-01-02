@@ -11,10 +11,36 @@ from ethernity.encoding.fallback_text import (
 )
 from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType, encode_frame
 from ethernity.encoding.zbase32 import encode_zbase32
-from ethernity.jobs.shared.recovery.frame_inputs import parse_recovery_text
+from ethernity.jobs.shared.recovery.frame_inputs import (
+    frames_from_fallback_text,
+    parse_recovery_text,
+)
 from tests import TEST_ROOT
 
 CASES = json.loads((TEST_ROOT / "fixtures/recovery_text_entry.json").read_text())
+
+
+def test_shared_recovery_input_vectors() -> None:
+    cases = json.loads((TEST_ROOT / "fixtures/recovery_parse_vectors.json").read_text())[
+        "recovery_cases"
+    ]
+    assert len(cases) == 6
+    for case in cases:
+        text = case["input"]
+        # The original vectors describe an older CLI. Check the parser's frames and
+        # rejection reasons independently of the old command's display labels.
+        if "expect_error_contains" in case:
+            reason = "one format per input" if case["allow_unsigned"] else "z-base-32 alphabet"
+            with pytest.raises(ValueError, match=reason):
+                parse_recovery_text(text)
+        else:
+            if case["allow_unsigned"]:
+                result = frames_from_fallback_text(text, allow_invalid_auth=True)
+            else:
+                _, result = parse_recovery_text(text)
+            assert [FrameType(f.frame_type).name for f in result.frames] == case[
+                "expect_frame_types"
+            ], case["name"]
 
 
 @pytest.mark.parametrize("case", CASES)

@@ -38,7 +38,7 @@ from ethernity.formats.document_codec import (
 from ethernity.formats.extension_chunking import default_extension_chunker
 from ethernity.formats.extension_document import ExtensionChunkingProfile
 from ethernity.formats.manifest import BackupFile
-from tests import PROJECT_ROOT, TEST_ROOT
+from tests import PROJECT_ROOT
 from tests.support.commands import cli_subprocess_timeout_seconds
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node runtime is required")
@@ -55,11 +55,6 @@ def _run_kit(script: str, source: Path) -> str:
     )
     assert result.returncode == 0, result.stderr or result.stdout
     return result.stdout
-
-
-def test_kit_parse_vectors() -> None:
-    vectors = TEST_ROOT / "fixtures" / "recovery_parse_vectors.json"
-    assert "parse vectors passed" in _run_kit("run_parse_vectors.mjs", vectors)
 
 
 def _files(result: dict) -> dict[str, bytes]:
