@@ -1,8 +1,6 @@
-"""Maximum-size text recovery for both first-page policies on compact paper."""
+"""A maximum-size frame survives pagination on compact paper."""
 
 from dataclasses import replace
-
-import pytest
 
 from ethernity.core.bounds import MAX_FALLBACK_LINES, MAX_MAIN_FRAME_DATA_BYTES
 from ethernity.encoding.framing import encode_frame
@@ -12,9 +10,10 @@ from tests.support.documents import sample_document
 from tests.support.samples import A5
 
 
-@pytest.mark.parametrize("design", ("forge", "sentinel"))
-def test_largest_frame_fits_without_losing_fallback_text(tmp_path, design):
-    sample = sample_document(tmp_path / "guide.pdf", design, "recovery", A5)
+def test_largest_frame_fits_without_losing_fallback_text(tmp_path):
+    # Sentinel can start the main frame below AUTH. Forge starts it on a fresh page.
+    # test_template_recovery checks five-digit capacity in every continuation font.
+    sample = sample_document(tmp_path / "guide.pdf", "sentinel", "recovery", A5)
     auth, main = sample.fallback_sections
     main = replace(main, frame=replace(main.frame, data=b"m" * MAX_MAIN_FRAME_DATA_BYTES))
     inputs = replace(sample, frames=(auth.frame, main.frame), fallback_sections=(auth, main))

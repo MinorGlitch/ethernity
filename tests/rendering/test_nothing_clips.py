@@ -24,7 +24,6 @@ from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.types import (
     ComponentLayout,
     DocumentOrigin,
-    FallbackSection,
     LayoutReport,
     PageLayout,
     RenderRect,
@@ -33,21 +32,22 @@ from ethernity.render.types import (
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import (
     assert_page_roles,
+    document,
     inside,
     inventory_context,
     lay_out_document,
     layout_faults,
     overlap,
     sample_document,
+    sides,
     with_codes,
 )
-from tests.support.samples import A4, A5, LETTER, PAPERS, every_document
+from tests.support.samples import A4, A5, DESIGNS, LETTER, PAPERS, every_document, paper_id
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 # The largest shards are checked with their QR codes in test_template_shards.
 # The widest update titles are checked with their page labels in test_sheet_instructions.
-LONG = ("recovery", "kit_index")
 LONG_NAME = "Family archive of the household accounts and letters, second copy for the safe"
 LONG_PATH = "/Users/archivist/Documents/Household Records/2026/Scanned Letters And Receipts/"
 FREE_TEXT = {
@@ -60,10 +60,10 @@ FREE_TEXT = {
     ),
     "long-paths": tuple(
         {
-            "component_id": f"SHARD-{index:02d}",
+            "component_id": f"SIGNING-SHARD-{index}",
             "detail": f"{LONG_NAME}, kept in {LONG_PATH * 3}volume {index:02d}",
         }
-        for index in range(1, 7)
+        for index in range(MAX_SHARES - 5, MAX_SHARES + 1)
     ),
     "no-break": ({"component_id": "K" * 60, "detail": "x" * 400},),
 }
@@ -72,68 +72,83 @@ FREE_TEXT = {
 ONE_LINE_NAMES = ("long-names-and-paths", "no-break")
 
 
-def _long_values(tmp_path, design, kind, size):
-    """Return the inputs of one document with the longest values that it accepts."""
-    made = sample_document(tmp_path / "document.pdf", design, kind, size)
-    if kind == "recovery":
-        frame = replace(made.frames[1], data=b"q" * 12_000)
-        meta = build_recovery_meta(
-            passphrase=" ".join(f"word{index}" for index in range(700)),
+@pytest.mark.parametrize("design", DESIGNS)
+@pytest.mark.parametrize("size", PAPERS, ids=paper_id)
+def test_literal_passphrase_continues_without_loss(tmp_path, design, size):
+    # Exercise multiple fallback sections and a long continuation together once.
+    # Elsewhere a short frame leaves the page break up to the passphrase.
+    stress = design == "forge" and size == A4
+    made = (
+        sample_document(tmp_path / "guide.pdf", design, "recovery", size)
+        if stress
+        else document(tmp_path, design, "recovery", paper=size)
+    )
+    inputs = replace(
+        made,
+        recovery_meta=build_recovery_meta(
+            passphrase=" ".join(f"word{index}" for index in range(700 if stress else 300)),
             quorum_threshold=200,
             quorum_shares=MAX_SHARES,
             signing_pub=b"\x31" * 32,
-        )
-        return replace(
-            made,
-            frames=(made.frames[0], frame),
-            fallback_sections=(made.fallback_sections[0], FallbackSection("MAIN FRAME", frame)),
-            recovery_meta=meta,
-            origin=DocumentOrigin("extension", extension_index=127, root_doc_id="ab" * 8),
-        )
-    assert kind == "kit_index"
-    inventory = inventory_context(passphrases=MAX_SHARES, signing_keys=MAX_SHARES)
-    return replace(made, context={**made.context, **inventory})
-
-
-@pytest.mark.parametrize("design,kind,size", every_document(kinds=LONG, papers=PAPERS))
-def test_long_values_are_printed_whole(tmp_path, design, kind, size):
-    inputs = _long_values(tmp_path, design, kind, size)
+        ),
+        origin=made.origin
+        if stress
+        else DocumentOrigin("extension", extension_index=127, root_doc_id="ab" * 8),
+    )
     result = render_frames_to_pdf(inputs)
-    layout = result.layout_report
-    assert layout is not None and layout_faults(layout) == []
-    if kind == "recovery":
-        validate_rendered_pdf_document(inputs=inputs, result=result, document_label=kind)
-        # Fallback text alone can span pages. The passphrase itself must continue.
-        passphrase_pages = {
-            page.page_number
-            for page in layout.pages
-            for part in page.components
-            if part.text_metadata and part.text_metadata.role == "recovery_passphrase"
-        }
-        assert len(passphrase_pages) > 1
-    else:
-        ids = [
-            line
-            for page in PdfReader(inputs.output_path).pages
-            for line in page.extract_text().splitlines()
-            if re.fullmatch(r"[A-Z-]+-\d+", line)
-        ]
-        assert ids == [
-            "QR-DOC-01",
-            "RECOVERY-DOC-01",
-            *(f"SHARD-{number:02d}" for number in range(1, MAX_SHARES + 1)),
-            *(f"SIGNING-SHARD-{number:02d}" for number in range(1, MAX_SHARES + 1)),
-        ]
+    assert layout_faults(result.layout_report) == []
+    validate_rendered_pdf_document(inputs=inputs, result=result, document_label="recovery")
+    passphrase_pages = {
+        page.page_number
+        for page in result.layout_report.pages
+        for part in page.components
+        if part.text_metadata
+        and part.text_metadata.role == "recovery_passphrase"
+        and part.text_metadata.print_mode == "literal"
+    }
+    assert len(passphrase_pages) > 1
 
 
-def _corners(squares):
-    """Return where QR codes start and how wide they are, in one order."""
-    return sorted((square.x_mm, square.y_mm, square.width_mm) for square in squares)
+# Both full-size templates and the compact inventory. Every paper also gets a
+# wrapped inventory below, including the longest signing-shard identifier.
+@pytest.mark.parametrize(
+    "design,size", [("forge", A4), ("sentinel", LETTER), ("forge", A5)], ids=paper_id
+)
+def test_maximum_inventory_prints_every_id_in_order(tmp_path, design, size):
+    made = sample_document(tmp_path / "index.pdf", design, "kit_index", size)
+    inventory = inventory_context(passphrases=MAX_SHARES, signing_keys=MAX_SHARES)
+    inputs = replace(made, context={**made.context, **inventory})
+    result = render_frames_to_pdf(inputs)
+    assert layout_faults(result.layout_report) == []
+    ids = [
+        line
+        for page in PdfReader(inputs.output_path).pages
+        for line in page.extract_text().splitlines()
+        if re.fullmatch(r"[A-Z-]+-\d+", line)
+    ]
+    assert ids == [
+        "QR-DOC-01",
+        "RECOVERY-DOC-01",
+        *(f"SHARD-{number:02d}" for number in range(1, MAX_SHARES + 1)),
+        *(f"SIGNING-SHARD-{number:02d}" for number in range(1, MAX_SHARES + 1)),
+    ]
+
+
+# First and continuation capacities on A4 and Letter. The compact cards fit
+# four per page, except for the first page of a Sentinel backup.
+CAPACITIES = {
+    "archive": {"main": (12, 12), "kit": (12, 12)},
+    "forge": {"main": (9, 9), "kit": (6, 6)},
+    "ledger": {"main": (12, 12), "kit": (12, 12)},
+    "maritime": {"main": (12, 12), "kit": (12, 12)},
+    "sentinel": {"main": (4, 9), "kit": (9, 9)},
+}
 
 
 def _code_pages():
     # Check every first spill. For single codes and three-digit labels, exercise
     # full, compact, and unequal first/continuation grids on all three papers.
+    assert set(CAPACITIES) == set(DESIGNS)
     grids = {("archive", A4), ("forge", LETTER), ("sentinel", A4), ("sentinel", A5)}
     for case in every_document(kinds=("main", "kit"), papers=PAPERS):
         design, _, paper = case.values
@@ -144,12 +159,16 @@ def _code_pages():
 
 
 @pytest.mark.parametrize("design,kind,size,load", tuple(_code_pages()))
-def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, load, subtests):
+def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, load):
     pages = plan_qr_pages(design, size, kind)
-    first = pages.first.capacity
+    first, later = CAPACITIES[design][kind]
+    if size == A5:
+        first, later = (3, 4) if (design, kind) == ("sentinel", "main") else (4, 4)
     # Check the first spill separately. A long document also needs three-digit code labels.
     count = {"one": 1, "first-spill": first + 1, "many": 120}[load]
     if load == "first-spill":
+        assert (pages.first.capacity, pages.later.capacity) == (first, later)
+        assert pages.split(first) == (first,)
         assert pages.split(count) == (first, 1)
 
     inputs = with_codes(sample_document(tmp_path / "document.pdf", design, kind, size), count)
@@ -161,8 +180,7 @@ def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, load, su
         layout = lay_out_document(inputs).report
 
     if load == "first-spill" and size in (A4, A5):
-        with subtests.test("page elements and roles"):
-            assert_page_roles(inputs, layout, count)
+        assert_page_roles(inputs, layout, count)
 
     held = []
     for number, sheet in enumerate(layout.pages, 1):
@@ -170,19 +188,26 @@ def test_pages_of_codes_are_printed_whole(tmp_path, design, kind, size, load, su
         held.append(len(printed))
         assert all(inside(rect, sheet.rect, 0) for rect in printed)
         assert not any(overlap(a, b) for a, b in combinations(printed, 2))
-        assert _corners(printed) == [
-            pytest.approx(corner) for corner in _corners(pages.squares(number, count))
-        ]
+        for actual, planned in zip(printed, pages.squares(number, count), strict=True):
+            assert sides(actual) == pytest.approx(sides(planned))
     assert sum(held) == count
     assert pages.page_count(count) == len(held)
     assert held == [*pages.split(count), *[0] * pages.trailing]
     assert layout_faults(layout) == []
 
 
-@pytest.mark.parametrize("rows", tuple(FREE_TEXT))
-@pytest.mark.parametrize("design,kind,size", every_document(kinds=("kit_index",), papers=(A4, A5)))
-def test_free_text_is_printed_whole_or_refused_by_name(tmp_path, design, kind, size, rows):
-    made = sample_document(tmp_path / "document.pdf", design, kind, size)
+@pytest.mark.parametrize("design", ("forge", "sentinel"))
+@pytest.mark.parametrize(
+    "size,rows",
+    [
+        pytest.param(size, rows, id=f"{size.name}-{rows}")
+        for size in PAPERS
+        for rows in FREE_TEXT
+        if size != LETTER or rows == "long-paths"
+    ],
+)
+def test_free_text_is_printed_whole_or_refused_by_name(tmp_path, design, size, rows):
+    made = sample_document(tmp_path / "document.pdf", design, "kit_index", size)
     inputs = replace(made, context={**made.context, "inventory_rows": FREE_TEXT[rows]})
     if rows in ONE_LINE_NAMES and size != A5:
         with pytest.raises(ValueError, match=r"p1-inventory-0-inventory-component-0"):
@@ -191,6 +216,15 @@ def test_free_text_is_printed_whole_or_refused_by_name(tmp_path, design, kind, s
 
     result = render_frames_to_pdf(inputs)
     assert layout_faults(result.layout_report) == []
+    if rows == "long-paths":
+        assert len(result.layout_report.pages) > 1
+        if design == "forge" and size in (A4, A5):
+            validate_rendered_pdf_document(
+                inputs=inputs,
+                result=result,
+                document_label="inventory",
+                expected_text=tuple(row["component_id"] for row in FREE_TEXT[rows]),
+            )
     # Wrapping can insert line breaks even inside a single long word.
     printed = "".join(extract_pdf_text(PdfReader(inputs.output_path)).split())
     for row in FREE_TEXT[rows]:
@@ -243,9 +277,7 @@ def test_faults_are_found_in_a_layout_report():
         "page 1: p1-a is not apart from p1-b",
         "page 1: p1-name prints outside its box",
         "page 1: p1-edge prints outside the page",
-        "page 1: p1-name lies over p1-note",
         "page 1: p1-name crosses p1-row-rule",
-        "page 1: p1-note lies over p1-code",
         "page 1: p1-note crosses p1-row-rule",
         "page 1: p1-out-of-card crosses the border of p1-card",
         "page 1: p1-strike is painted over p1-code-2",
@@ -255,4 +287,6 @@ def test_faults_are_found_in_a_layout_report():
         "page 1: p1-patch is painted over p1-on-grid",
         "page 1: p1-dot is painted over p1-on-grid",
         "page 1: p1-grid-y-1 is painted over p1-code-3",
+        "page 1: p1-name (text) intersects p1-note (text)",
+        "page 1: p1-note (text) intersects p1-code (image)",
     ]

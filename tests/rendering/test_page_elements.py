@@ -82,13 +82,17 @@ def test_sheet_elements_before_and_after_counting_its_lines(printed_sample, desi
     words = words_of(inputs, design, size)
     page = plan_page_elements(design, size, kind, words)
 
+    assert page.columns and all(inside(column.rect, sheet.rect) for column in page.columns)
     panels = {element.key: element for element in page.elements if element.kind == "panel"}
     around = [
         part.component_id
         for part in sheet.components
-        if part.component_id in panels and all(inside(row, part.rect, 0.01) for row in rows)
+        if part.component_id in panels
+        and part.rect.width_mm < size.width_mm
+        and all(inside(row, part.rect, 0.01) for row in rows)
     ]
-    assert rows and around
+    # Compact sheets can print the fallback directly on the paper.
+    assert rows and (size == A5 or around)
     for key in around:
         assert all(inside(row, panels[key].rect, 0.01) for row in rows), key
     assert {element.key for element in page.elements} == {
@@ -187,7 +191,10 @@ def test_inventory_has_its_rows(printed_sample, design, size):
         for part in parts
         if ROWS.match(part.component_id) and part.component_type != "line"
     }
-    assert page.columns == () and len(full.rows) >= len(page.rows)
+    assert page.columns == ()
+    # The compact inventory fits eight components. The wide designs have three large rows.
+    capacity = 8 if size == A5 else 3
+    assert sum("identifier" in element.fields for element in full.rows) == capacity
 
 
 # Archive has a grid of codes alone, Sentinel a large code before its grid.
@@ -268,10 +275,12 @@ def test_words_known_before_a_document_exists_are_the_ones_it_prints(tmp_path, k
     said_by_rows = SAID_BY_THE_ROWS_OF_AN_INDEX if kind == "kit_index" else ()
     same = {name: word for name, word in known.items() if not name.startswith(said_by_rows)}
     assert {"copy_title", "copy_title_upper", "instructions_text", "instruction_0"} <= known.keys()
+    # Only signing sheets supply this label in their copy. Other documents add it at print time.
+    expected = {name for name in printed if name.startswith(("copy_", "instruction"))}
+    if kind != "signing_key_shard":
+        expected -= {"copy_document_id_label", "copy_document_id_label_upper"}
+    assert known.keys() == expected
     assert same.items() <= printed.items()
-    assert known.keys() <= printed.keys()
-    assert all(name.startswith(("copy_", "instruction")) for name in known)
-    assert {"doc_id", "created_date", "generator", "shard_index"}.isdisjoint(known)
 
 
 @pytest.mark.parametrize(("shards", "has_label"), [((2, 3), True), ((None, None), False)])

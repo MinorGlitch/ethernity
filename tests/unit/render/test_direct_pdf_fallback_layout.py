@@ -107,9 +107,9 @@ def test_title_is_given_once_and_a_section_without_a_label_has_none(sections) ->
 
 def test_text_refuses_more_lines_than_the_format_allows(sections) -> None:
     text = fallback_text(sections, group_size=4).after_title()
-    _, text = text.line(19)
 
     with mock.patch.object(fallback_layout_module, "MAX_FALLBACK_LINES", 1):
+        _, text = text.line(19)
         with pytest.raises(ValueError, match="fallback text exceeds line_count"):
             text.line(19)
 
@@ -152,6 +152,11 @@ def test_the_fallback_summary_accounts_for_each_line_exactly_once(tmp_path, subt
             pytest.raises(ValueError, match="exactly consume section entries"),
         ):
             build_fallback_summary(inputs, sections, (replace(page, entries=incorrect),))
+
+    # The pages and their summary can agree while both differ from the source frame.
+    altered = (replace(page, entries=(*entries[:-1], changed)),)
+    with pytest.raises(ValueError, match="lines do not encode its source frame"):
+        build_fallback_summary(inputs, printed_sections(text, altered), altered)
 
     title, first, *rest = entries
     assert first.display_line_number == 1

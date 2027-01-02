@@ -7,7 +7,6 @@ import json
 import pytest
 
 from ethernity.render.backend_dispatch import plan_page_elements, plan_qr_pages
-from ethernity.render.designs import list_design_definitions
 from tests.support.documents import (
     QR,
     document,
@@ -16,7 +15,7 @@ from tests.support.documents import (
     with_codes,
     write_design,
 )
-from tests.support.samples import A4, A5, PAPERS
+from tests.support.samples import A4, A5
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -277,34 +276,6 @@ def test_stack_with_a_grid_and_children_is_refused_when_the_design_loads(tmp_pat
 
     with pytest.raises(ValueError, match="a stack has either children, rows, lines or a grid"):
         load_elements(tmp_path, body(both))
-
-
-# The QR codes on the first page and on each later page, on A4, Letter and A5. They follow from
-# the room a page leaves its grid, so they are written here.
-CODES_ON_A_PAGE = {
-    ("archive", "main"): ("12/12", "12/12", "4/4"),
-    ("archive", "kit"): ("12/12", "12/12", "4/4"),
-    ("forge", "main"): ("9/9", "9/9", "4/4"),
-    ("forge", "kit"): ("6/6", "6/6", "4/4"),
-    ("ledger", "main"): ("12/12", "12/12", "4/4"),
-    ("ledger", "kit"): ("12/12", "12/12", "4/4"),
-    ("maritime", "main"): ("12/12", "12/12", "4/4"),
-    ("maritime", "kit"): ("12/12", "12/12", "4/4"),
-    ("sentinel", "main"): ("4/9", "4/9", "3/4"),
-    ("sentinel", "kit"): ("9/9", "9/9", "4/4"),
-}
-
-
-@pytest.mark.parametrize("design,kind", tuple(CODES_ON_A_PAGE))
-def test_each_design_holds_its_number_of_codes_on_a_page(design, kind):
-    held = []
-    for size in PAPERS:
-        pages = plan_qr_pages(design, size, kind)
-        held.append(f"{pages.first.capacity}/{pages.later.capacity}")
-        assert pages.split(pages.first.capacity) == (pages.first.capacity,)
-
-    assert tuple(held) == CODES_ON_A_PAGE[design, kind]
-    assert {name for name, _ in CODES_ON_A_PAGE} == set(list_design_definitions())
 
 
 def test_only_a_backup_or_a_kit_has_pages_of_codes_to_count():

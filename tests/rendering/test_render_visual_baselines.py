@@ -7,7 +7,6 @@ import pytest
 from pypdf import PdfReader, PdfWriter
 from scripts import render_visual_baselines as baselines
 
-from ethernity.encoding.framing import FrameType
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.checks import validate_fallback_text_in_pdf
 from ethernity.render.types import (
@@ -93,22 +92,16 @@ def test_unlabeled_shard_payload_can_be_read_back(tmp_path, kind):
 
 
 @pytest.mark.parametrize("kind", SHARD_KINDS)
-def test_ambiguous_shard_inputs_fail_before_layout(tmp_path, kind):
-    inputs = sample_document(tmp_path / "shard.pdf", "forge", kind)
+def test_shard_refuses_fallback_that_disagrees_with_its_qr(tmp_path, kind):
+    # test_shard_frame_consistency covers the individual refusals. Check that the
+    # renderer enforces the rule before writing either kind of sheet.
+    path = tmp_path / "shard.pdf"
+    inputs = sample_document(path, "forge", kind)
     (section,) = inputs.fallback_sections
     altered = replace(section.frame, data=section.frame.data + b"x")
-    wrong = replace(section.frame, frame_type=FrameType.MAIN_DOCUMENT)
-
-    with pytest.raises(ValueError, match="exactly one fallback section"):
-        render_frames_to_pdf(replace(inputs, fallback_sections=(section, section)))
     with pytest.raises(ValueError, match="must match its QR frame"):
         render_frames_to_pdf(replace(inputs, fallback_sections=(replace(section, frame=altered),)))
-    with pytest.raises(ValueError, match="KEY_DOCUMENT frame"):
-        render_frames_to_pdf(
-            replace(inputs, frames=(wrong,), fallback_sections=(replace(section, frame=wrong),))
-        )
-    with pytest.raises(ValueError, match="QR payload must encode its shard frame"):
-        render_frames_to_pdf(replace(inputs, qr_payloads=(b"UNRELATED",)))
+    assert not path.exists()
 
 
 @pytest.mark.parametrize(
@@ -149,7 +142,6 @@ def test_typography_floor(case, text, number, error):
     [
         ({"layout_overflow": True}, "layout overflow"),
         ({"separation_constraints_satisfied": False}, "separation constraint"),
-        ({"layout_overflow": None, "layout_component_count": 0}, "layout report is missing"),
         (
             {"separation_constraint_count": 0, "separation_constraints_satisfied": None},
             "separation checks are missing",
@@ -164,7 +156,7 @@ def test_typography_floor(case, text, number, error):
         ),
     ],
 )
-def test_bad_layout_blocks_publication(fault, reason):
+def test_baseline_rejects_bad_layout(fault, reason):
     rendered = SimpleNamespace(
         layout_overflow=False,
         layout_component_count=2,

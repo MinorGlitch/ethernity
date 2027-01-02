@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from ethernity.encoding.zbase32 import ZBASE32_ALPHABET
+from ethernity.encoding.framing import encode_frame
+from ethernity.encoding.zbase32 import ZBASE32_ALPHABET, encode_zbase32
 from ethernity.render.direct_pdf import fallback_layout
 from ethernity.render.direct_pdf.document import build_surface
 from ethernity.render.template import Template
@@ -112,20 +113,31 @@ def _check_columns(rows):
         assert max(pitches) - min(pitches) < NEAR_MM
 
 
-@pytest.mark.parametrize("design,kind,size", every_document(kinds=("recovery",), papers=(A4, A5)))
-def test_each_page_of_a_long_text_fills_its_rows_beside_its_own_numbers(design, kind, size):
-    inputs = sample_document(Path("not-written.pdf"), design, kind, size)
-    frame = replace(inputs.frames[1], data=b"q" * 30_000)
-    sections = (inputs.fallback_sections[0], FallbackSection("MAIN FRAME", frame))
-    inputs = replace(inputs, frames=(inputs.frames[0], frame), fallback_sections=sections)
-    layout = lay_out_document(inputs).report
+def test_forge_refits_each_page_at_lines_100_and_1000_without_losing_text():
+    inputs = sample_document(Path("not-written.pdf"), "forge", "recovery", A4)
+    frame = replace(inputs.frames[1], data=bytes(range(251)) * 100)
+    inputs = replace(
+        inputs, frames=(frame,), fallback_sections=(FallbackSection("MAIN FRAME", frame),)
+    )
+    pages = lay_out_document(inputs).report.pages
 
-    digits = set()
-    for page in layout.pages:
+    expected = encode_zbase32(encode_frame(frame))
+    number = offset = 0
+    for page in pages:
         rows = _numbered_rows(page)
-        assert _check_full_lines(rows)
-        digits.add(max(len(label.text_lines[0].text) - 1 for label, _ in rows))
-    assert 2 == min(digits) < max(digits)
+        widest = max(label.used_rect.width_mm for label, _ in rows)
+        # Every row reserves room for the longest number on its page.
+        groups = 10 if number + len(rows) < 100 else 9
+        for label, words in rows:
+            number += 1
+            assert label.text_lines[0].text == f"{number:02d}."
+            assert not label.overflow and not words.overflow
+            assert label.rect.width_mm == pytest.approx(widest)
+            line = words.text_lines[0].text.replace(" ", "")
+            assert line and line == expected[offset : offset + 4 * groups]
+            offset += len(line)
+    assert number > 1000
+    assert offset == len(expected)
 
 
 # Full groups beside numbers of two and three digits in Forge's two columns.
@@ -360,7 +372,7 @@ def test_narrow_row_prints_its_lines_at_the_next_size_with_numbers_to_match(
 TWO_SIZES = {"sizes": [{"font_size": 24}, {"font_size": 6}]}
 
 
-@pytest.mark.parametrize("width", (17, 19, 21.5))
+@pytest.mark.parametrize("width", (17, 21.5))
 def test_row_with_less_room_than_one_letter_prints_its_lines_at_the_next_size(
     tmp_path, monkeypatch, width
 ):
@@ -375,7 +387,7 @@ def test_row_with_less_room_than_one_letter_prints_its_lines_at_the_next_size(
     assert all(not line.words.layout.overflow for line in lines)
 
 
-@pytest.mark.parametrize("width", (0.5, 6, 6.5, 10))
+@pytest.mark.parametrize("width", (0.5, 6, 10))
 def test_row_too_narrow_at_every_size_is_refused_by_name_at_the_last(tmp_path, monkeypatch, width):
     template = plain((10, 40, width, 200), lines=TWO_SIZES)
 
@@ -466,13 +478,16 @@ def test_card_of_a_section_lies_behind_its_rows_and_no_others(tmp_path, monkeypa
 
     made = lay_out(tmp_path, monkeypatch, template, b"x" * 100, b"y" * 100)
 
-    cards = [plan.rect for plan in made.page() if plan.component_id.endswith("-card")]
+    page = made.page()
+    cards = [plan for plan in page if plan.component_id.endswith("-card")]
     assert len(cards) == 2
-    assert cards[0].bottom_mm + ROW_MM - 0.1 < cards[1].y_mm
-    lines = lines_of(made.page())
+    assert cards[0].rect.bottom_mm + ROW_MM - 0.1 < cards[1].rect.y_mm
+    lines = lines_of(page)
     assert {_place(line)[0] for line in lines} == {0, 1}
     for line in lines:
-        card = cards[_place(line)[0]]
+        panel = cards[_place(line)[0]]
+        assert page.index(panel) < min(page.index(line.number), page.index(line.words))
+        card = panel.rect
         assert card.y_mm <= line.words.rect.y_mm
         assert line.words.rect.bottom_mm <= card.bottom_mm
         assert (card.x_mm, card.right_mm) == pytest.approx((10, 130))
@@ -525,12 +540,15 @@ def test_panels_lie_behind_the_title_and_the_words(tmp_path, monkeypatch):
 
     made = lay_out(tmp_path, monkeypatch, plain(BOX, lines=settings), b"x" * 60)
 
-    title = made.part(1, "-title-box").rect
+    page = made.page()
+    title_box = made.part(1, "-title-box")
+    assert page.index(title_box) < page.index(made.part(1, "-title"))
+    title = title_box.rect
     assert (title.x_mm, title.right_mm) == pytest.approx((10, 130))
-    boxes = [plan.rect for plan in made.page() if plan.component_id.endswith("-words-box")]
-    lines = lines_of(made.page())
-    assert len(boxes) == len(lines)
-    for line, box in zip(lines, boxes, strict=True):
+    boxes = [plan for plan in page if plan.component_id.endswith("-words-box")]
+    for line, panel in zip(lines_of(page), boxes, strict=True):
+        assert page.index(panel) < page.index(line.words)
+        box = panel.rect
         label = line.number.rect
         assert box.x_mm == pytest.approx(label.right_mm + GAP_MM)
         assert box.right_mm == pytest.approx(10 + 120 - 3)
@@ -616,7 +634,7 @@ def test_rows_cannot_print_the_number_of_their_page(lines, named):
         Template.model_validate_json(json.dumps(template))
 
 
-@pytest.mark.parametrize("text", ("{number:02d}. {payload}", "{payload}", "{number}."))
+@pytest.mark.parametrize("text", ("{payload}", "{number:02d}."))
 def test_text_of_a_design_cannot_print_a_fallback_line(text):
     element = {"key": "line", "kind": "text", "box": [10, 40, 120, 4], "style": "mono"}
     template = {

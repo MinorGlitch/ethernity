@@ -7,6 +7,7 @@ import re
 from contextlib import closing
 from dataclasses import replace
 from itertools import groupby, pairwise
+from math import ceil
 
 import pytest
 from pypdf import PdfReader
@@ -22,10 +23,6 @@ from ethernity.render.direct_pdf.components import TextBoxPlan
 from ethernity.render.direct_pdf.document import build_document_surface
 from ethernity.render.direct_pdf.fallback_rows import LineRows
 from ethernity.render.direct_pdf.types import PdfRect
-from ethernity.render.recovery_meta import (
-    PASSPHRASE_PRINT_MODE_JSON_PARTS,
-    decode_printed_passphrase,
-)
 from ethernity.render.template import Template
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import (
@@ -40,44 +37,36 @@ from tests.support.documents import (
     width_for,
     words_of,
 )
-from tests.support.samples import A4, A5, DESIGNS, LETTER, PAPER_NAMES, paper_id
+from tests.support.samples import A4, A5, DESIGNS, PAPER_NAMES, PAPERS, paper_id
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 
-# Ordinary 24-word phrases are read back on all papers in the sample matrix.
-# Stress both styles of continuation. JSON parts must preserve even the exact whitespace.
+# Literal continuation is checked in test_nothing_clips. JSON parts must keep every space.
 AMBIGUOUS = '  alpha  beta\tg"mma\np\u00e4\\s-' * 120
 
 
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize(
-    "size,phrase",
-    [
-        pytest.param(A4, AMBIGUOUS, id="A4-json"),
-        pytest.param(LETTER, AMBIGUOUS, id="LETTER-json"),
-        pytest.param(A5, AMBIGUOUS, id="A5-json"),
-        pytest.param(LETTER, "x" * 1500, id="LETTER-one-word"),
-        pytest.param(A5, "x" * 1500, id="A5-one-word"),
-    ],
-)
-def test_passphrase_wrapping_and_continuations_are_lossless(tmp_path, design, phrase, size):
-    inputs = document(tmp_path, design, "recovery", phrase=phrase, paper=size)
+@pytest.mark.parametrize("size", PAPERS, ids=paper_id)
+def test_json_parts_preserve_the_exact_passphrase_across_pages(tmp_path, design, size):
+    inputs = document(tmp_path, design, "recovery", phrase=AMBIGUOUS, paper=size)
     result = render_frames_to_pdf(inputs)
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="passphrase")
     pages = [page.extract_text() for page in PdfReader(inputs.output_path).pages]
     if design in {"archive", "ledger", "maritime"}:
         for text in pages:
             assert len(re.findall(r"\bPAGE \d+ / \d+\b", text.upper())) == 1
-    if phrase == AMBIGUOUS:
-        layout = result.layout_report
-        assert layout is not None and not layout.overflow
-        assert find_layout_content_overlaps(layout.pages) == (True, ())
-        parts = tuple(re.findall(r'\b\d+/\d+\s+"(?:\\.|[^"\\\r\n])*"', "\n".join(pages)))
-        assert len(parts) > 1
-        assert (
-            decode_printed_passphrase(parts, print_mode=PASSPHRASE_PRINT_MODE_JSON_PARTS) == phrase
-        )
+    layout = result.layout_report
+    assert layout is not None and not layout.overflow
+    assert find_layout_content_overlaps(layout.pages) == (True, ())
+    # Follow the printed instructions independently of the renderer's decoder.
+    pattern = re.compile(r'\b(\d+)/(\d+)\s+("(?:\\.|[^"\\\r\n])*")')
+    parts = [pattern.findall(page) for page in pages]
+    assert sum(bool(page) for page in parts) > 1
+    lines = [part for page in parts for part in page]
+    for index, (number, total, _) in enumerate(lines, 1):
+        assert (int(number), int(total)) == (index, len(lines))
+    assert "".join(json.loads(value) for _, _, value in lines) == AMBIGUOUS
 
 
 @pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
@@ -146,9 +135,14 @@ def _check_recovery_cards(page, design):
 
 
 @pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("size", (A4, A5, LETTER), ids=paper_id)
+@pytest.mark.parametrize("size", PAPERS, ids=paper_id)
 def test_five_digit_fallback_number_fits_without_overlapping_payload(tmp_path, design, size):
     inputs = document(tmp_path, design, "recovery", paper=size)
+    # Even if the main frame starts on page two, the widest numbers must leave
+    # enough room for it. Each group of four base32 symbols carries 20 bits.
+    largest = replace(inputs.frames[0], data=b"x" * MAX_MAIN_FRAME_DATA_BYTES)
+    groups = ceil(len(encode_frame(largest)) * 8 / (20 * MAX_FALLBACK_LINES))
+    payload = " ".join(["ybnd"] * groups)
     template = load_page_template(design, size)
     with closing(build_document_surface(inputs)) as surface:
         painter = Artwork(surface, template, PdfRect(0, 0, size.width_mm, size.height_mm))
@@ -156,28 +150,19 @@ def test_five_digit_fallback_number_fits_without_overlapping_payload(tmp_path, d
         place = painter.rows_place(template.document("recovery").page(2), values, prefix="p2")
         (first, *_) = place.element.stack.lines.sizes
         short = LineRows(painter, place, first, values=values)
-        rows = short.with_numbers_to(50000)
-        row = rows.line("p2-fallback-0-0-0", "ybnd rfgh jkmn", 50000)
+        rows = short.with_numbers_to(MAX_FALLBACK_LINES)
+        row = rows.line("p2-fallback-0-0-0", payload, MAX_FALLBACK_LINES)
 
         (line,) = lines_of(row.place(PdfRect(0, 0, rows.cell_width_mm, rows.row_height_mm)))
 
-        assert line.text == "50000. ybnd rfgh jkmn"
+        assert line.text == f"50000. {payload}"
         assert not line.number.layout.overflow and not line.words.layout.overflow
         assert line.number.rect.right_mm < line.words.rect.x_mm
         label = surface.measure_text_width("50000.", line.number.fit.style)
         assert line.number.rect.width_mm >= label
         assert rows.row_height_mm == short.row_height_mm
         assert rows.number_width_mm > short.number_width_mm
-        line_length = rows.line_length()
-        assert line_length <= short.line_length()
-
-    # With the widest line numbers, the continuation rows still have to hold
-    # a maximum-size frame within the format's per-section line limit.
-    largest = replace(inputs.frames[0], data=b"x" * MAX_MAIN_FRAME_DATA_BYTES)
-    encoded_bits = len(encode_frame(largest)) * 8
-    # Four base32 symbols plus one separator per group, with no trailing space.
-    symbols_per_line = 4 * ((line_length + 1) // 5)
-    assert symbols_per_line * MAX_FALLBACK_LINES * 5 >= encoded_bits
+        assert len(payload) <= rows.line_length() <= short.line_length()
 
 
 def _forge(change, change_template):
@@ -343,7 +328,7 @@ def test_gap_between_sections_is_kept_inside_a_page_and_dropped_at_its_top(
     _, plan, pages = _printed(tmp_path, monkeypatch, plain(columns=columns, gap=gap), *payloads)
 
     assert _lines(pages) == _lines(close)
-    assert len(pages) >= len(close)
+    assert len(pages) == (3 if gap == 1 else 5)
     assert plan.fallback_summary.consumed_section_count == 5
     for page in pages:
         assert page[0][0] == 0

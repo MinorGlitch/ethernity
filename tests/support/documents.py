@@ -26,7 +26,11 @@ import pytest
 from PIL import ImageDraw, ImageOps
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, NameObject
-from scripts.render_visual_baselines import VisualBaselineCase, build_sample_inputs
+from scripts.render_visual_baselines import (
+    VisualBaselineCase,
+    build_sample_inputs,
+    find_content_overlaps,
+)
 
 from ethernity.crypto.sharding import KEY_TYPE_PASSPHRASE, KEY_TYPE_SIGNING_SEED, ShardPayload
 from ethernity.encoding.framing import VERSION, Frame, FrameType
@@ -409,9 +413,13 @@ def inside(inner, outer, slack=SLACK_MM):
 
 
 def overlap(first, second):
-    width = min(first.right_mm, second.right_mm) - max(first.x_mm, second.x_mm)
-    height = min(first.bottom_mm, second.bottom_mm) - max(first.y_mm, second.y_mm)
-    return width > SLACK_MM and height > SLACK_MM
+    # Lines in separate rows cannot overlap, regardless of column.
+    if first.bottom_mm <= second.y_mm or second.bottom_mm <= first.y_mm:
+        return False
+    return (
+        min(first.right_mm, second.right_mm) - max(first.x_mm, second.x_mm) > SLACK_MM
+        and min(first.bottom_mm, second.bottom_mm) - max(first.y_mm, second.y_mm) > SLACK_MM
+    )
 
 
 def _page_faults(page: PageLayout):
@@ -433,7 +441,7 @@ def _page_faults(page: PageLayout):
 
 
 def _printed_over(parts):
-    """Yield each text that lies over another text, an image or a rule or across a border.
+    """Check paint order, rules and borders separately from the baseline content checks.
 
     A panel has a border, drawn or not: a text or a QR code is inside it or outside it. The
     parts are in the order they are painted, so a shape that follows a QR code or a text and
@@ -446,13 +454,8 @@ def _printed_over(parts):
         elif part.component_type in SHAPES:
             shapes.append((order, part))
 
-    for index, (order, part) in enumerate(printed):
+    for order, part in printed:
         rect = part.used_rect or part.rect
-        for _, other in printed[index + 1 :]:
-            if part.component_type == other.component_type == "image":
-                continue
-            if overlap(rect, other.used_rect or other.rect):
-                yield f"{part.component_id} lies over {other.component_id}"
         for painted, shape in shapes:
             if overlap(rect, shape.rect):
                 yield from _over_shape(part, shape, painted > order)
@@ -473,6 +476,16 @@ def _over_shape(part: ComponentLayout, shape: ComponentLayout, painted_after: bo
 
 
 def layout_faults(layout: LayoutReport):
+    faults = bounds_and_paint_faults(layout)
+    for page in layout.pages:
+        complete, collisions = find_content_overlaps(page.components)
+        if not complete:
+            faults.append(f"page {page.page_number}: missing content measurements")
+        faults.extend(f"page {page.page_number}: {fault}" for fault in collisions)
+    return faults
+
+
+def bounds_and_paint_faults(layout: LayoutReport):
     return [
         f"page {page.page_number}: {fault}" for page in layout.pages for fault in _page_faults(page)
     ]
@@ -692,6 +705,7 @@ __all__ = [
     "inventory_context",
     "lay_out",
     "lay_out_document",
+    "bounds_and_paint_faults",
     "layout_faults",
     "lines_of",
     "load_elements",

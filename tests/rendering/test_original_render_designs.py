@@ -16,7 +16,7 @@ from scripts import render_visual_baselines as baselines
 
 from ethernity.encoding.fallback_text import split_fallback_line_label
 from ethernity.render.validation import validate_rendered_pdf_document
-from tests.support.documents import assert_page_roles, layout_faults
+from tests.support.documents import assert_page_roles, bounds_and_paint_faults
 from tests.support.samples import A4, A5, PAPERS, SHARD_KINDS, TYPED_KINDS, every_document
 
 SAMPLES = baselines.discover_design_cases()
@@ -71,7 +71,7 @@ def test_supported_document(tmp_path, printed_sample, case):
 
     layout = sample.result.layout_report
     assert layout is not None
-    assert layout_faults(layout) == []
+    assert bounds_and_paint_faults(layout) == []
     validate_rendered_pdf_document(
         inputs=sample.inputs, result=sample.result, document_label=case.case_id
     )
@@ -105,20 +105,33 @@ def _assert_design_details(case, sample, rendered):
     if design == "archive" and paper == "A5":
         stamp = sample.inputs.context["created_timestamp_utc"]
         assert all(text.count(stamp) == (kind != "kit") for text in sample.texts)
+    if design in ("archive", "ledger", "maritime"):
+        _assert_instructions(design, kind, paper, sample.texts)
     if design in ("ledger", "maritime"):
         if kind in ("main", "kit"):
             assert rendered.minimum_qr_image_size_mm >= (59 if paper == "A5" else 48)
-        if kind == "main":
-            assert "Scan every QR code" in sample.texts[0]
-            assert "type every line of the recovery document" in sample.texts[0]
-            assert all("Scan every QR code" not in text for text in sample.texts[1:])
-        if kind in SHARD_KINDS:
-            (text,) = sample.texts
-            assert text.count("PAGE 1 / 1") == 1
-            assert "1 / 3" in text and "SHARD PAYLOAD" in text
         if paper == "A5" and kind != "kit":
             for page in sample.result.layout_report.pages:
                 _assert_header_clearance(page)
+
+
+def _assert_instructions(design, kind, paper, texts):
+    if kind == "main":
+        first = " ".join(texts[0].split())
+        assert "Scan every QR code" in first
+        assert "type every line of the recovery document" in first
+        assert all("Scan every QR code" not in " ".join(text.split()) for text in texts[1:])
+    if kind in SHARD_KINDS:
+        (sheet,) = texts
+        text = " ".join(sheet.split())
+        assert "SHARD PAYLOAD" in text
+        if design == "archive":
+            assert "Shard 1 of 3" not in text and "Signing key shard 1 of 3" not in text
+            assert "RAW TEXT FALLBACK" not in text and "MANUAL FALLBACK" not in text
+            assert "This shard alone cannot recover" in text
+        if design != "archive" or paper == "A5":
+            assert text.count("PAGE 1 / 1") == 1
+            assert "1 / 3" in text
 
 
 def _assert_kit_guide(sample):

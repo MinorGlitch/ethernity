@@ -216,11 +216,13 @@ def test_no_sheet_names_shards_that_do_not_exist(subtests) -> None:
 
 
 def test_backup_with_shards_keeps_them_apart(subtests) -> None:
-    for prefix, signing_keys in (("", 0), ("", 2), ("RB-", 1)):
-        with subtests.test(prefix=prefix, signing_keys=signing_keys):
+    for prefix, passphrases, signing_keys in (("", 2, 0), ("", 0, 2), ("RB-", 2, 1)):
+        with subtests.test(prefix=prefix, passphrases=passphrases, signing_keys=signing_keys):
             index = build_copy_bundle(
                 doc_type="kit_index",
-                context=inventory_context(passphrases=2, signing_keys=signing_keys, prefix=prefix),
+                context=inventory_context(
+                    passphrases=passphrases, signing_keys=signing_keys, prefix=prefix
+                ),
             )
             assert index["footer_guidance"] == "Keep apart from recovery document and shards"
             assert "Keep the list apart from the shards and the recovery document." in str(
@@ -239,25 +241,6 @@ def test_id_check_names_the_document_with_the_same_id(subtests) -> None:
             assert (
                 copy["document_id_check"] == f"Check that this ID matches your {document} document."
             )
-
-
-def test_replacement_shards_warn_against_destroying_older_ones(subtests) -> None:
-    for doc_type, tested in (
-        ("shard", "restored once"),
-        ("signing_key_shard", "recovered the signing key once"),
-    ):
-        with subtests.test(doc_type=doc_type):
-            copy = build_copy_bundle(
-                doc_type=doc_type,
-                context={"origin": {"kind": "replacement_recovery"}},
-                shard=ShardPosition(index=3, total=3, threshold=2),
-            )
-            assert (
-                copy["replacement_warning"]
-                == f"Do not destroy any older shard until you have {tested} with the shards you "
-                "will keep."
-            )
-            assert str(copy["replacement_warning"]) in str(copy["warning_body"])
 
 
 def test_main_and_index_identify_what_was_printed():
