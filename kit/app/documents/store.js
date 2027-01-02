@@ -68,9 +68,6 @@ export function getOrCreateDocumentRecord(state, docId) {
 
 export function addMainDocumentFrame(state, frame) {
   const record = getOrCreateDocumentRecord(state, frame.docId);
-  if (!state.primaryDocIdHex) {
-    state.primaryDocIdHex = record.docIdHex;
-  }
   if (record.total === null) {
     record.total = frame.total;
   } else if (record.total !== frame.total) {
@@ -127,7 +124,6 @@ export function addAuthDocumentFrame(state, frame) {
 export function documentCounts(state) {
   const counts = {
     errors: state.errors,
-    ignored: state.ignored,
     duplicates: 0,
     conflicts: 0,
     authDuplicates: 0,
@@ -142,11 +138,6 @@ export function documentCounts(state) {
     counts.authErrors += record.authErrors;
   }
   return counts;
-}
-
-export function primaryDocumentRecord(state) {
-  if (!state.primaryDocIdHex) return null;
-  return state.documents.get(state.primaryDocIdHex) ?? null;
 }
 
 export function completeDocumentRecords(state) {

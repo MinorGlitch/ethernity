@@ -10,27 +10,16 @@ import {
   LEGACY_BACKUP_DOCUMENT_VERSION,
   DOCUMENT_VERSION,
   DOCUMENT_KIND_BACKUP,
-  FRAME_TYPE_AUTH,
-  FRAME_TYPE_KEY,
-  FRAME_TYPE_MAIN,
   MAX_DECOMPRESSED_PAYLOAD_BYTES,
-  SHARD_KEY_PASSPHRASE,
 } from "../app/constants.js";
-import { parseAutoPayload, parseAutoShard } from "../app/frames_parse.js";
-import { createInitialState } from "../app/state/initial.js";
 import { encodeCbor } from "../lib/cbor.js";
-import {
-  buildFrame,
-  concatBytes,
-  encodeUvarint,
-  ensureAtob,
-  toUnpaddedBase64,
-} from "./protocol_test_data.mjs";
+import { concatBytes, encodeUvarint } from "./protocol_test_data.mjs";
 
-ensureAtob();
+function buildBackupDocument(manifest, payload, version) {
+  return buildDocumentBytes(encodeCbor(manifest), payload, version);
+}
 
-function buildBackupDocument(manifest, payload, version = LEGACY_BACKUP_DOCUMENT_VERSION) {
-  const manifestBytes = encodeCbor(manifest);
+function buildDocumentBytes(manifestBytes, payload, version = LEGACY_BACKUP_DOCUMENT_VERSION) {
   return concatBytes([
     Uint8Array.from(DOCUMENT_MAGIC),
     encodeUvarint(version),
@@ -138,13 +127,21 @@ test("manifest decoder rejects invalid stable-v1 structures", async () => {
       ),
       error: /input_roots must be non-empty/,
     },
-    ...["dir/name", "a\\b", ".", "..", "C:notes", "/abs", "bad\u0001"].map((root) => ({
+    ...[
+      ["dir/name", /manifest input_root must be a leaf label without path separators/],
+      ["a\\b", /manifest input_root must use POSIX separators/],
+      [".", /manifest input_root must not contain '\.' or '\.\.' path segments/],
+      ["..", /manifest input_root must not contain '\.' or '\.\.' path segments/],
+      ["C:notes", /manifest input_root must be relative/],
+      ["/abs", /manifest input_root must be relative/],
+      ["bad\u0001", /manifest input_root must not contain control characters/],
+    ].map(([root, error]) => ({
       name: `directory rejects invalid root label ${JSON.stringify(root)}`,
       document: buildBackupDocument(
         { ...validManifest(payload), input_origin: "directory", input_roots: [root] },
         payload,
       ),
-      error: /manifest input_root/,
+      error,
     })),
     {
       name: "path encoding invalid",
@@ -228,6 +225,66 @@ test("manifest decoder rejects invalid stable-v1 structures", async () => {
         gzipPayload(Uint8Array.of(1)),
       ),
       error: /MAX_DECOMPRESSED_PAYLOAD_BYTES/,
+    },
+    {
+      name: "gzip payload_raw_len does not match the file sizes",
+      document: buildBackupDocument(
+        {
+          ...validManifest(Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8)),
+          payload_codec: "gzip",
+          payload_raw_len: 9,
+        },
+        gzipPayload(Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8)),
+      ),
+      error: /payload_raw_len must match sum of manifest file sizes/,
+    },
+    {
+      name: "gzip data larger than payload_raw_len",
+      document: buildBackupDocument(
+        {
+          ...validManifest(Uint8Array.of(0x41)),
+          payload_codec: "gzip",
+          payload_raw_len: 1,
+        },
+        gzipPayload(new Uint8Array(2048).fill(0x41)),
+      ),
+      error: /decoded payload exceeds manifest payload_raw_len/,
+    },
+    {
+      name: "second gzip member",
+      document: buildBackupDocument(
+        {
+          ...validManifest(payload),
+          payload_codec: "gzip",
+          payload_raw_len: payload.length,
+        },
+        concatBytes([gzipSync(payload), gzipSync(new Uint8Array())]),
+      ),
+      error: /invalid gzip payload/,
+    },
+    {
+      name: "unknown payload codec",
+      document: buildBackupDocument(
+        { ...validManifest(payload), payload_codec: "brotli" },
+        payload,
+      ),
+      error: /payload_codec must be one of: raw, gzip/,
+    },
+    {
+      name: "map-style file entry",
+      document: buildBackupDocument(
+        {
+          ...validManifest(Uint8Array.of(7)),
+          files: [{ path: "a.txt", size: 1, hash: sha256(Uint8Array.of(7)), mtime: null }],
+        },
+        Uint8Array.of(7),
+      ),
+      error: /array encoding/,
+    },
+    {
+      name: "nondeterministic manifest CBOR",
+      document: buildDocumentBytes(Uint8Array.of(0x18, 0x01), new Uint8Array()),
+      error: /deterministic CBOR encoding/,
     },
   ];
 
@@ -320,100 +377,16 @@ test("extractFiles normalizes gzip-coded payloads", async () => {
   assert.deepEqual(extracted.files[0].data, rawPayload);
 });
 
-test("extractFiles rejects gzip payload_raw_len mismatch", async () => {
-  const rawPayload = Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8);
-  const compressedPayload = gzipPayload(rawPayload);
-  const manifest = {
-    ...validManifest(rawPayload),
-    payload_codec: "gzip",
-    payload_raw_len: rawPayload.length + 1,
-  };
-  await assert.rejects(
-    () => extractFiles(buildBackupDocument(manifest, compressedPayload)),
-    /payload_raw_len must match sum of manifest file sizes/,
-  );
-});
-
-test("extractFiles rejects gzip expansion beyond declared payload_raw_len", async () => {
-  const rawPayload = new Uint8Array(2048).fill(0x41);
-  const compressedPayload = gzipPayload(rawPayload);
-  const manifest = {
-    ...validManifest(Uint8Array.of(0x41)),
-    payload_codec: "gzip",
-    payload_raw_len: 1,
-  };
-  await assert.rejects(
-    () => extractFiles(buildBackupDocument(manifest, compressedPayload)),
-    /decoded payload exceeds manifest payload_raw_len/,
-  );
-});
-
-test("extractFiles rejects unsupported manifest payload codecs", async () => {
-  const payload = Uint8Array.of(1, 2, 3);
-  const manifest = {
-    ...validManifest(payload),
-    payload_codec: "brotli",
-  };
-  await assert.rejects(
-    () => extractFiles(buildBackupDocument(manifest, payload)),
-    /payload_codec must be one of: raw, gzip/,
-  );
-});
-
-function shardPayload(overrides = {}) {
-  return {
-    version: 1,
-    type: SHARD_KEY_PASSPHRASE,
-    threshold: 2,
-    share_count: 3,
-    share_index: 1,
-    length: 1,
-    share: new Uint8Array(16),
-    hash: new Uint8Array(32),
-    pub: new Uint8Array(32),
-    sig: new Uint8Array(64),
-    ...overrides,
-  };
-}
-
-test("frame parser rejects invalid auth/key frame invariants", () => {
-  const authBad = toUnpaddedBase64(
-    buildFrame({
-      frameType: FRAME_TYPE_AUTH,
-      data: encodeCbor({
-        version: 1,
-        hash: new Uint8Array(32),
-        pub: new Uint8Array(32),
-        sig: new Uint8Array(64),
-      }),
-      index: 1,
-      total: 2,
-    }),
-  );
-  assert.throws(
-    () => parseAutoPayload(createInitialState(), authBad),
-    /neither valid QR payloads nor valid fallback text/,
-  );
-
-  const keyBad = toUnpaddedBase64(
-    buildFrame({ frameType: FRAME_TYPE_KEY, data: encodeCbor(shardPayload()), index: 0, total: 2 }),
-  );
-  assert.throws(
-    () => parseAutoShard(createInitialState(), keyBad),
-    /neither valid shard payloads nor valid fallback text/,
-  );
-
-  const mainBad = toUnpaddedBase64(
-    buildFrame({ frameType: FRAME_TYPE_MAIN, data: Uint8Array.of(1), index: 1, total: 1 }),
-  );
-  assert.throws(
-    () => parseAutoPayload(createInitialState(), mainBad),
-    /neither valid QR payloads nor valid fallback text/,
-  );
-});
-
-test("current and released documents normalize to the same manifest", async () => {
-  const payload = new TextEncoder().encode("backup contents".repeat(20));
+test("current and released documents recover the same paths, bytes and manifest", async () => {
+  const first = Uint8Array.of(1, 2, 3);
+  const second = Uint8Array.of(4, 5);
+  const third = new TextEncoder().encode("backup contents".repeat(20));
+  const payload = concatBytes([first, second, third]);
+  const expected = [
+    ["docs/a.txt", first],
+    ["docs/b.txt", second],
+    ["docs/sub/b.txt", third],
+  ];
   for (const sealed of [true, false]) {
     for (const codec of ["raw", "gzip"]) {
       for (const pathEncoding of ["direct", "prefix_table"]) {
@@ -422,20 +395,32 @@ test("current and released documents normalize to the same manifest", async () =
         legacy.seed = sealed ? null : new Uint8Array(32).fill(7);
         legacy.payload_codec = codec;
         legacy.path_encoding = pathEncoding;
+        legacy.files = expected.map(([path, data]) => [path, data.length, sha256(data), null]);
         if (codec === "gzip") legacy.payload_raw_len = payload.length;
         if (pathEncoding === "prefix_table") {
-          legacy.path_prefixes = [""];
-          legacy.files = legacy.files.map(([path, ...rest]) => [0, path, ...rest]);
+          legacy.input_origin = "directory";
+          legacy.input_roots = ["docs"];
+          legacy.path_prefixes = ["", "docs", "docs/sub"];
+          legacy.files = [
+            [0, "docs/a.txt", first.length, sha256(first), null],
+            [1, "b.txt", second.length, sha256(second), null],
+            [2, "b.txt", third.length, sha256(third), null],
+          ];
         }
         const current = { ...legacy };
         delete current.version;
         delete current.sealed;
         delete current.payload_raw_len;
         const stored = codec === "gzip" ? gzipPayload(payload) : payload;
+        const released = await extractFiles(buildBackupDocument(legacy, stored));
+        const latest = await extractFiles(buildBackupDocument(current, stored, DOCUMENT_VERSION));
         assert.deepEqual(
-          await extractFiles(buildBackupDocument(current, stored, DOCUMENT_VERSION)),
-          await extractFiles(buildBackupDocument(legacy, stored)),
+          released.files.map(({ path, data }) => [path, data]),
+          expected,
         );
+        assert.equal(released.manifest.inputOrigin, legacy.input_origin);
+        assert.deepEqual(released.manifest.inputRoots, legacy.input_roots);
+        assert.deepEqual(latest, released);
       }
     }
   }

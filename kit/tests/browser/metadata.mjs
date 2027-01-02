@@ -1,16 +1,16 @@
 import { pathToFileURL } from "node:url";
 
+export const expectedMetadata = {
+  capability: "ethernity-unanchored-rescue",
+  version: 1,
+  supported_document_versions: [1, 2],
+};
+
 export async function checkPrintedMetadata(browser, bundlePath) {
-  const valid = {
-    capability: "ethernity-unanchored-rescue",
-    version: 1,
-    supported_document_versions: [1, 2],
-  };
   for (const [metadata, errorText] of [
-    [valid, null],
-    [{ ...valid, capability: "unknown" }, "unsupported recovery kit capability"],
+    [{ ...expectedMetadata, capability: "unknown" }, "unsupported recovery kit capability"],
     [
-      { ...valid, supported_document_versions: [1] },
+      { ...expectedMetadata, supported_document_versions: [1] },
       "recovery kit does not support document version 2",
     ],
   ]) {
@@ -19,16 +19,11 @@ export async function checkPrintedMetadata(browser, bundlePath) {
       await page.addInitScript((value) => {
         globalThis.__ETHERNITY_KIT_METADATA__ = value;
       }, metadata);
-      const error = errorText ? page.waitForEvent("pageerror") : null;
-      await page.goto(pathToFileURL(bundlePath).href);
-      if (error) {
-        const actual = await error;
-        if (!actual.message.includes(errorText)) throw actual;
-      } else {
-        await page.getByRole("button", { name: "Use while online", exact: true }).click();
-        await page.locator("#payload-text").waitFor({ state: "visible" });
-        await page.locator("#shard-payload-text").waitFor({ state: "visible" });
-      }
+      const [error] = await Promise.all([
+        page.waitForEvent("pageerror", { timeout: 10000 }),
+        page.goto(pathToFileURL(bundlePath).href),
+      ]);
+      if (!error.message.includes(errorText)) throw error;
     } finally {
       await page.close();
     }

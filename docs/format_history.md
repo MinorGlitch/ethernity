@@ -8,14 +8,14 @@ Product versions and document versions are separate. Ethernity v1.2 writes docum
 standalone backups and updates, distinguished by an explicit document kind. This table describes
 format support; resource limits and validation still apply to every input.
 
-| Ethernity release | Writes new standalone backups | Reads standalone backups | Reads recovery-sheet payloads | Reads updates |
+| Ethernity release | Writes new standalone backups | Reads standalone backups | Reads shard payloads | Reads updates |
 | --- | --- | --- | --- | --- |
 | v1.0.0 and v1.0.1 | Document v1 | Document v1 | Shard v1 | No |
 | v1.1.0 | Document v1 | Document v1 | Shard v1 and v2 | No |
 | v1.2.0 | Document v2, backup kind | Document v1 and v2 | Shard v1 and v2 | Document v2, update kind |
 
 Use a v1.2 reader or recovery kit for document v2 backups and updates. A v1.0 reader cannot use the
-v2 recovery sheets introduced in v1.1, even though the standalone backup format stayed at v1.
+v2 shards introduced in v1.1, even though the standalone backup format stayed at v1.
 
 The [format specification](format.md) defines encoded data and decoder requirements. The
 [update and recovery rules](extension_publication_rules.md) define required operations and output.
@@ -57,15 +57,15 @@ and chunk sizes stay fixed within a series. Both modes share codecs and validati
 parent hashes refer to the original.
 
 The [update rules](extension_publication_rules.md) also define document-based input selection,
-two required output PDFs, passphrase reuse, replacement sheets, reusable kits, and staged writes
+two required output PDFs, passphrase reuse, replacement shards, reusable kits, and staged writes
 that leave sources unchanged. Input identity and ordering come from authenticated contents, so
 PDFs, scans, and explicit fallback text can supply the same backup. FastCDC algorithm 1 has bounded
 parameters and shared conformance vectors for Python and browser readers.
 
 Each new update must leave files that fit Rebuild's standalone format. Older oversized file sets
-remain recoverable within the existing recovery limits. Replacement sheets bind to the original
+remain recoverable within the existing recovery limits. Replacement shards bind to the original
 backup so an intact earlier version remains usable if a later update is lost. Creation and Rebuild
-validate the backup and enough sheets from each generated set to recover its secret.
+validate the backup and enough shards from each generated set to recover its secret.
 
 Rebuild keeps the passphrase and sealed state. It keeps the signing key for unsealed sources;
 sealed sources receive a new key because their manifests contain no signing seed.
@@ -75,11 +75,13 @@ sealed sources receive a new key because their manifests contain no signing seed
 The v1.2 readers also clarify or tighten validation:
 
 - Fallback decoding removes one dotted rendered line label deterministically.
+- Fallback decoding ignores private-use icon characters at the end of a line. Text copied from a
+  PDF can contain them.
 - Identical AUTH copies are accepted; conflicting AUTH payloads are rejected.
 - Raw payload lengths must match exactly, and the existing POSIX path restrictions apply.
 - A file set containing both `a` and `a/b`, or another file/ancestor conflict, is rejected before
   export. Older readers could accept such a set and fail while writing it. Encoders do not emit it.
-- Original AUTH, embedded or recovered signing seeds, recovery sheets, and update AUTH must identify
+- Original AUTH, embedded or recovered signing seeds, shards, and update AUTH must identify
   the same public key during authenticated recovery.
 
 Readers reject signing-key substitution, conflicting authentication records, extra payload bytes,
@@ -99,20 +101,21 @@ behavior. The frozen v1.2 update fixtures exercise both Python and browser recov
 
 New kit PDFs use two startup codes to create an offline assembly page, followed by numbered
 alphanumeric data fragments. The page accepts scans in any order and checks their completeness
-and checksums. Base44 packs 15 bytes into 22 characters; the print-set identifier includes the
-encoding and fragment size. Roadroller packing reduces the printed application size. These changes
-do not alter backup, update, or recovery-sheet formats. Existing printed kits still reconstruct
-through their own embedded loaders and do not need reprinting.
+and checksums. Two spare codes for every 32 data fragments let it rebuild any two that cannot be
+read, and the startup codes are printed twice. Base44 packs 15 bytes into 22 characters; the
+print-set identifier includes the encoding and fragment size. Roadroller packing reduces the printed
+application size. These changes do not alter backup, update, or shard formats. Existing
+printed kits still reconstruct through their own embedded loaders and do not need reprinting.
 
 ## v1.1.0, 2026-03-29
 
-New recovery sheets use shard payload v2, adding a signed 16-byte `set_id`. It lets readers reject
-sheets from different sets before recovering a secret or creating replacements, even when the
-input contains exactly the required number of sheets.
+New shards use shard payload v2, adding a signed 16-byte `set_id`. It lets readers reject
+shards from different sets before recovering a secret or creating replacements, even when the
+input contains exactly the required number of shards.
 
 Readers still accept shard payload v1. Those older sets lack an identifier and cannot reliably
 detect an exact-threshold mixture of sets. Readers that only support shard v1 reject new shard v2
-sheets. The standalone backup format remains document v1.
+shards. The standalone backup format remains document v1.
 
 ## v1.0.0, 2026-03-04
 

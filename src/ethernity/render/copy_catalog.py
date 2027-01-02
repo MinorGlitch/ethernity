@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from ethernity.core.validation import integer_text_or_default
@@ -28,8 +28,20 @@ from ethernity.render.doc_types import (
     DOC_TYPE_SHARD,
     DOC_TYPE_SIGNING_KEY_SHARD,
 )
+from ethernity.render.recovery_meta import RecoveryMeta
+from ethernity.render.types import ShardPosition
 
 __all__ = ["InstructionCopy", "build_copy_bundle", "build_instruction_copy"]
+
+
+_SCAN_ALL = "Scan every QR code, in any order. Check that no segment number is missing."
+# Typed text holds the whole backup, so it replaces the scanned codes and cannot complete them.
+_TYPE_INSTEAD = "If a code will not scan, start again and type every line of the recovery document."
+# A main document and an update are printed without knowing whether shards exist.
+_PASSPHRASE_SOURCE = "The recovery document says how to get it."
+_UPDATE_PASSPHRASE_SOURCE = "The original backup says how to get it."
+_SIGNING_KEY_PURPOSE = "The signing key signs new shards and updates. It cannot open your files."
+_SHARDS_NEEDED_LABEL = "Shards needed"
 
 
 @dataclass(frozen=True)
@@ -40,21 +52,32 @@ class InstructionCopy:
     lines: tuple[str, ...]
 
 
-def build_copy_bundle(*, doc_type: str, context: Mapping[str, object]) -> dict[str, object]:
+def build_copy_bundle(
+    *,
+    doc_type: str,
+    context: Mapping[str, object],
+    shard: ShardPosition | None = None,
+    recovery_meta: RecoveryMeta | None = None,
+) -> dict[str, object]:
     normalized_doc_type = doc_type.strip().lower()
     if normalized_doc_type == DOC_TYPE_MAIN:
         instructions = (
-            "Scan every QR code in any order; check that all segment numbers are present.",
-            "If scanning fails, use the Recovery Document's text fallback.",
+            _SCAN_ALL,
+            _TYPE_INSTEAD,
+            f"To restore, you also need the passphrase. {_PASSPHRASE_SOURCE}",
         )
         if _origin_kind(context) == "extension":
-            instructions = (_extension_dependencies(context), *instructions)
+            instructions = (
+                _extension_dependencies(context),
+                _SCAN_ALL,
+                _recovery_access(None, extension=True),
+            )
         return {
             **_main_document_copy(context=context),
             "scan_instructions": "\n".join(instructions),
         }
     if normalized_doc_type == DOC_TYPE_RECOVERY:
-        return _recovery_document_copy(context=context)
+        return _recovery_document_copy(context=context, meta=recovery_meta)
     if normalized_doc_type == DOC_TYPE_KIT:
         return {
             **_kit_document_copy(context=context),
@@ -65,9 +88,11 @@ def build_copy_bundle(*, doc_type: str, context: Mapping[str, object]) -> dict[s
             ],
         }
     if normalized_doc_type == DOC_TYPE_SHARD:
-        return _shard_document_copy(context=context)
+        return _shard_document_copy(context=context, shard=_required_shard(shard, doc_type))
     if normalized_doc_type == DOC_TYPE_SIGNING_KEY_SHARD:
-        return _signing_key_shard_document_copy(context=context)
+        return _signing_key_shard_document_copy(
+            context=context, shard=_required_shard(shard, doc_type)
+        )
     if normalized_doc_type == DOC_TYPE_KIT_INDEX:
         return _kit_index_document_copy(context=context)
     raise ValueError(f"unsupported render doc_type for copy bundle: {doc_type!r}")
@@ -77,58 +102,73 @@ def build_instruction_copy(
     *,
     doc_type: str,
     context: Mapping[str, object],
+    shard: ShardPosition | None = None,
+    recovery_meta: RecoveryMeta | None = None,
 ) -> InstructionCopy:
     """Build the instructions rendered for a document type."""
 
     normalized_doc_type = doc_type.strip().lower()
     if normalized_doc_type == DOC_TYPE_MAIN:
         lines = (
-            "Record all segment labels for this document set.",
-            "Scan segments in any order; capture each label once.",
-            "Use Recovery Document text fallback only if scanning fails.",
+            "Scan every QR code, in any order.",
+            "Check that no segment number is missing.",
+            _TYPE_INSTEAD,
+            f"Then enter the passphrase. {_PASSPHRASE_SOURCE}",
         )
+        if _origin_kind(context) == "extension":
+            lines = (
+                _extension_dependencies(context),
+                _SCAN_ALL,
+                _TYPE_INSTEAD,
+                f"Then enter the passphrase. {_UPDATE_PASSPHRASE_SOURCE}",
+            )
     elif normalized_doc_type == DOC_TYPE_RECOVERY:
+        extension = _origin_kind(context) == "extension"
         lines = (
-            "This document contains recovery keys and full text fallback.",
-            "Keep it separate from the main document.",
-            "Fallback includes AUTH + MAIN sections; keep the labels when transcribing.",
+            _extension_dependencies(context)
+            if extension
+            else "Type this text if the QR codes in the main document will not scan.",
+            "Copy every line exactly, with the headings AUTH FRAME and MAIN FRAME.",
+            _recovery_access(recovery_meta, extension=extension),
         )
     elif normalized_doc_type in {DOC_TYPE_KIT, DOC_TYPE_KIT_INDEX}:
+        # The index also counts the codes of the main document, so it names the kit.
+        # That kit may be an older print without spares.
+        is_index = normalized_doc_type == DOC_TYPE_KIT_INDEX
+        of_kit = " of the recovery kit" if is_index else ""
+        spares = "" if is_index else " Any two can be missing."
         lines = (
-            "Copy QR 1, then QR 2 into one plain-text file.",
+            f"Copy START 01, then START 02{of_kit} into one plain-text file.",
             "Save as start.html and open it in a browser.",
-            "Paste QR 3 onwards into the page in any order.",
+            f"Paste the other codes into the page in any order.{spares}",
             "Choose Save recovery kit, then open the downloaded HTML.",
         )
     elif normalized_doc_type in {DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD}:
-        shard_total = _int_value(context.get("shard_total"), default=1)
-        shard_threshold = _int_value(context.get("shard_threshold"), default=shard_total)
-        secret = "signing key" if normalized_doc_type == DOC_TYPE_SIGNING_KEY_SHARD else "secret"
-        recovery_notice = _shard_recovery_notice(shard_threshold, secret=secret)
-        if normalized_doc_type == DOC_TYPE_SIGNING_KEY_SHARD and shard_threshold == 1:
+        position = _required_shard(shard, doc_type)
+        shard_total, shard_threshold = position.total, position.threshold
+        needed = _shards_needed(shard_threshold, shard_total)
+        if normalized_doc_type == DOC_TYPE_SIGNING_KEY_SHARD:
             lines = (
-                recovery_notice,
-                "This shard alone can authorize future extensions. Keep it secure.",
-                f"Recovery requires {shard_threshold}/{shard_total} shards. "
-                "Store apart from passphrase documents.",
+                _shard_recovery_notice(shard_threshold, secret="signing key"),
+                f"You can recover it with {needed}."
+                + ("" if shard_total == 1 else " Keep them apart."),
+                _SIGNING_KEY_PURPOSE,
             )
         else:
             lines = (
-                recovery_notice,
-                f"Recovery requires {shard_threshold}/{shard_total} shards. "
-                "Keep each shard secure.",
-                "Keep it apart from recovery documents and other shards.",
+                _shard_recovery_notice(shard_threshold, secret="passphrase"),
+                f"To restore without the passphrase, you need {needed} and the backup pages.",
+                _keep_shard_apart(shard_total),
             )
     else:
         raise ValueError(f"unsupported render doc_type for instruction copy: {doc_type!r}")
 
-    if (
-        normalized_doc_type in {DOC_TYPE_MAIN, DOC_TYPE_RECOVERY}
-        and _origin_kind(context) == "extension"
-    ):
-        lines = (_extension_dependencies(context), *lines[1:])
-
-    return InstructionCopy(label="Instructions", lines=lines)
+    label = (
+        "How to rebuild the recovery kit"
+        if normalized_doc_type == DOC_TYPE_KIT_INDEX
+        else "Instructions"
+    )
+    return InstructionCopy(label=label, lines=lines)
 
 
 def _int_value(value: object, *, default: int) -> int:
@@ -167,8 +207,8 @@ def _origin_extension_index(context: Mapping[str, object]) -> int | None:
 
 def _extension_label(index: int | None) -> str:
     if index is None:
-        return "Extension"
-    return f"Extension {index:02d}"
+        return "Update"
+    return f"Update {index:02d}"
 
 
 def _extension_subtitle(context: Mapping[str, object], *, fallback: str) -> str:
@@ -183,214 +223,183 @@ def _extension_dependencies(context: Mapping[str, object], *, compact: bool = Fa
     if _origin_mapping(context).get("update_mode") == "cumulative":
         if compact:
             return "Keep original + this update"
-        return "Keep the original backup and this update; earlier updates are not required."
+        return "Keep the original backup and this update. You need no earlier update."
     if compact:
         return "Keep original + all updates through this one"
     return "Keep the original backup and every update through this one."
 
 
-def _origin_label(context: Mapping[str, object]) -> str | None:
-    kind = _origin_kind(context)
-    if kind == "extension":
-        return _extension_label(_origin_extension_index(context))
-    if kind == "rebuilt_backup":
-        return "Rebuilt Backup"
-    if kind == "replacement_recovery":
-        return "Replacement Shard Set"
-    if kind == "recovery_kit":
-        return "Recovery Kit"
-    return None
+def _extension_needs(context: Mapping[str, object]) -> str:
+    """Name everything a restore needs besides this update."""
+
+    cumulative = _origin_mapping(context).get("update_mode") == "cumulative"
+    if cumulative or _origin_extension_index(context) == 1:
+        return "the original backup and the passphrase"
+    return "the original backup, every earlier update, and the passphrase"
+
+
+def _recovery_access(meta: RecoveryMeta | None, *, extension: bool) -> str:
+    """Say what a holder of the recovery document needs besides it."""
+
+    if meta is not None and meta.passphrase_lines:
+        if extension:
+            return "Keep it safe: the passphrase is printed in it."
+        return "Keep it safe: it holds the passphrase, so it can restore the backup by itself."
+    if extension:
+        return f"To restore, you also need the passphrase. {_UPDATE_PASSPHRASE_SOURCE}"
+    return f"To restore, you also need {_passphrase_or_shards(meta)}. Keep them elsewhere."
+
+
+def _passphrase_or_shards(meta: RecoveryMeta | None) -> str:
+    """Name both ways to open a backup, because either one is enough."""
+
+    if meta is not None and meta.quorum_value:
+        if meta.quorum_value == "1 of 1":
+            return "the passphrase or its only shard"
+        return f"the passphrase, or {meta.quorum_value} shards"
+    return "the passphrase or enough shards"
+
+
+def _recovery_access_check(context: Mapping[str, object], meta: RecoveryMeta | None) -> str:
+    if meta is not None and meta.passphrase_lines:
+        return "[ ] All pages of this document. The passphrase is in it."
+    if _origin_kind(context) != "extension":
+        return f"[ ] {_passphrase_or_shards(meta).capitalize()}."
+    return f"[ ] {_extension_needs(context).capitalize()}. {_UPDATE_PASSPHRASE_SOURCE}"
+
+
+def _backup_strip_notice(context: Mapping[str, object], meta: RecoveryMeta | None = None) -> str:
+    """Name what a backup sheet needs besides itself, for the strip along the page edge."""
+
+    if _origin_kind(context) != "extension":
+        return f"To restore, you also need {_passphrase_or_shards(meta)}"
+    return f"To restore, you also need {_extension_needs(context)}"
+
+
+def _guidance(text: str) -> dict[str, object]:
+    """Print the same guidance above and below the page content."""
+
+    return {"header_guidance": text, "footer_guidance": text}
 
 
 def _main_document_copy(*, context: Mapping[str, object]) -> dict[str, object]:
-    origin_kind = _origin_kind(context)
-    origin_label = _origin_label(context)
-    if origin_kind == "extension":
-        if origin_label is None:
-            raise ValueError("extension origin label is required")
-        return {
-            "title": "Update Document",
-            "subtitle": _extension_subtitle(
-                context, fallback=f"{origin_label} - Added and replaced files"
-            ),
-            "header_guidance": _extension_dependencies(context, compact=True),
-            "footer_guidance": _extension_dependencies(context, compact=True),
-            "directives_label": "Directives",
-            "security_notice_label": "Security Notice",
-            "security_notice_body": (
-                "This document contains encrypted extension payload fragments. Keep this printout "
-                "air-gapped and physically secured with the root backup set."
-            ),
-            "continuation_hint": (
-                f"Continuation sheet for {origin_label.lower()} encrypted fragments. Scan "
-                "segments in any order and use labels only to confirm completeness."
-            ),
-            "segment_prefix": "Segment",
-            "origin_badge": origin_label,
-        }
-    if origin_kind == "rebuilt_backup":
-        return {
-            "title": "Rebuilt Backup Main Document",
-            "subtitle": "Fresh standalone backup payload",
-            "header_guidance": "Use with the matching rebuilt backup recovery document",
-            "footer_guidance": "Use with the matching rebuilt backup recovery document",
-            "directives_label": "Directives",
-            "security_notice_label": "Security Notice",
-            "security_notice_body": (
-                "This document contains encrypted backup payload fragments produced from the "
-                "latest supplied validated chain state. Keep this printout air-gapped and "
-                "physically secured."
-            ),
-            "continuation_hint": (
-                "Continuation sheet for encrypted backup fragments. Scan segments in any "
-                "order and use labels only to confirm completeness."
-            ),
-            "segment_prefix": "Segment",
-            "origin_badge": "Rebuilt Backup",
-        }
-    return {
+    copy: dict[str, object] = {
         "title": "Main Document",
-        "subtitle": "Passphrase-protected payload",
-        "header_guidance": "Use with matching recovery document",
-        "footer_guidance": "Use with matching recovery document",
-        "directives_label": "Directives",
-        "security_notice_label": "Security Notice",
+        "subtitle": "Your encrypted files as QR codes",
+        "strip_notice": _backup_strip_notice(context)
+        if _origin_kind(context) == "extension"
+        else "To restore, you also need the passphrase: see the recovery document",
+        **_guidance("Keep apart from the other backup documents"),
+        "directives_label": "How to restore",
+        "security_notice_label": "About this sheet",
         "security_notice_body": (
-            "This document contains encrypted backup payload fragments. "
-            "Keep this printout air-gapped and physically secured."
+            "It holds your encrypted files. Nobody can read them with this sheet alone. "
+            "The recovery document says what else you need."
         ),
-        "continuation_hint": (
-            "Continuation sheet for encrypted backup fragments. "
-            "Scan segments in any order and use labels only to confirm completeness."
-        ),
+        "continuation_hint": "More QR codes of this document. Scan them all, in any order.",
         "segment_prefix": "Segment",
     }
-
-
-def _recovery_document_copy(*, context: Mapping[str, object]) -> dict[str, object]:
     origin_kind = _origin_kind(context)
-    origin_label = _origin_label(context)
     if origin_kind == "extension":
-        if origin_label is None:
-            raise ValueError("extension origin label is required")
-        return {
-            "title": "Recovery Document",
+        label = _extension_label(_origin_extension_index(context))
+        copy |= {
+            "title": "Update Document",
             "subtitle": _extension_subtitle(
-                context, fallback=f"{origin_label} - Keys + Text Fallback"
+                context, fallback=f"{label} - Added and replaced files"
             ),
-            "header_guidance": _extension_dependencies(context, compact=True),
-            "footer_guidance": _extension_dependencies(context, compact=True),
-            "warning_title": "Critical Security Warning",
-            "warning_body": (
-                f"This sheet belongs to {origin_label}. Operate in an air-gapped "
-                "environment only and keep it with the root backup set."
+            **_guidance(_extension_dependencies(context, compact=True)),
+            "security_notice_body": (
+                "It holds changes to your backup, encrypted. It cannot restore your files by "
+                "itself."
             ),
-            "session_log_label": "Recovery Session Log",
-            "workspace_check_label": "Recovery Workspace Check",
-            "completion_check_label": "Recovery Completion Check",
-            "transcription_sequence_label": "Manual Transcription Sequence",
-            "transcription_guidance": "Transcribe encoded fallback lines exactly as shown.",
-            "continuation_hint": "Keep row order intact and copy each line exactly.",
-            "workspace_checklist": (
-                "[ ] Network radios off (Wi-Fi / Ethernet / Bluetooth).",
-                "[ ] No phone or camera in the recovery area.",
-                "[ ] Only required recovery sheets are on the desk.",
-                f"[ ] {_extension_dependencies(context)}",
-            ),
-            "completion_checklist": (
-                "[ ] Restored output opened and format looks correct.",
-                "[ ] Hash / byte comparison matches trusted source.",
-                "[ ] Temporary recovery copies removed per policy.",
-            ),
-            "verified_sha_label": "Verified output SHA-256:",
-            "data_entry_label": "Data Entry Block",
-            "verify_label": "Verify",
-            "index_label": "Idx",
-            "origin_badge": origin_label,
+            "origin_badge": label,
         }
-    if origin_kind == "rebuilt_backup":
-        return {
-            "title": "Recovery Document",
-            "subtitle": "Backup keys + text fallback",
-            "header_guidance": ("Transcribe exactly; keep separate from the backup main document"),
-            "footer_guidance": ("Transcribe exactly; keep separate from the backup main document"),
-            "warning_title": "Critical Security Warning",
-            "warning_body": (
-                "This sheet belongs to the rebuilt backup. Operate in an air-gapped "
-                "environment only and keep it separate from the backup main document."
-            ),
-            "session_log_label": "Recovery Session Log",
-            "workspace_check_label": "Recovery Workspace Check",
-            "completion_check_label": "Recovery Completion Check",
-            "transcription_sequence_label": "Manual Transcription Sequence",
-            "transcription_guidance": "Transcribe decrypted recovery lines exactly as shown.",
-            "continuation_hint": "Keep row order intact and copy each line exactly.",
-            "workspace_checklist": (
-                "[ ] Network radios off (Wi-Fi / Ethernet / Bluetooth).",
-                "[ ] No phone or camera in the recovery area.",
-                "[ ] Only required recovery sheets are on the desk.",
-                "[ ] Recovery sheet kept separate from the backup main document.",
-            ),
-            "completion_checklist": (
-                "[ ] Restored output opened and format looks correct.",
-                "[ ] Hash / byte comparison matches trusted source.",
-                "[ ] Temporary recovery copies removed per policy.",
-            ),
-            "verified_sha_label": "Verified output SHA-256:",
-            "data_entry_label": "Data Entry Block",
-            "verify_label": "Verify",
-            "index_label": "Idx",
+    elif origin_kind == "rebuilt_backup":
+        copy |= {
+            "title": "Rebuilt Backup Main Document",
+            "subtitle": "Your complete backup, encrypted, as QR codes",
             "origin_badge": "Rebuilt Backup",
         }
-    return {
+    return copy
+
+
+def _recovery_document_copy(
+    *, context: Mapping[str, object], meta: RecoveryMeta | None
+) -> dict[str, object]:
+    extension = _origin_kind(context) == "extension"
+    # The document with the same ID, whose QR codes hold the same files.
+    scanned = "update" if extension else "main"
+    passphrase_printed = meta is not None and bool(meta.passphrase_lines)
+    copy: dict[str, object] = {
         "title": "Recovery Document",
-        "subtitle": "Keys + Text Fallback",
-        "header_guidance": "Transcribe exactly; keep separate from the main document",
-        "footer_guidance": "Transcribe exactly; keep separate from the main document",
-        "warning_title": "Critical Security Warning",
+        "strip_notice": "The passphrase is printed in this document"
+        if passphrase_printed
+        else _backup_strip_notice(context, meta),
+        "subtitle": "Your encrypted files as text",
+        **_guidance(f"Keep apart from main document{'' if passphrase_printed else ' and shards'}"),
+        "warning_title": "Keep this document safe",
         "warning_body": (
-            "Operate in an air-gapped environment only. Verify each fallback line and keep "
-            "this sheet physically separate from the main document."
+            "The passphrase is printed in it. Anyone who has this document can read your files."
+            if passphrase_printed and not extension
+            else _recovery_access(meta, extension=extension)
         ),
-        "session_log_label": "Recovery Session Log",
-        "workspace_check_label": "Recovery Workspace Check",
-        "completion_check_label": "Recovery Completion Check",
-        "transcription_sequence_label": "Manual Transcription Sequence",
-        "transcription_guidance": "Transcribe decrypted recovery lines exactly as shown.",
-        "continuation_hint": "Keep row order intact and copy each line exactly.",
-        "workspace_checklist": (
-            "[ ] Network radios off (Wi-Fi / Ethernet / Bluetooth).",
-            "[ ] No phone or camera in the recovery area.",
-            "[ ] Only required recovery sheets are on the desk.",
-            "[ ] Recovery sheet kept separate from the main document.",
-        ),
+        "session_log_label": "Before you type",
+        "document_id_check": f"Check that this ID matches your {scanned} document.",
+        "workspace_check_label": "Have these ready",
+        "completion_check_label": "After you restore",
+        "transcription_sequence_label": "Text to type",
+        "transcription_guidance": "Copy every line exactly, with the section headings.",
+        "continuation_hint": "Continue in numbered order. Copy every line exactly.",
         "completion_checklist": (
-            "[ ] Restored output opened and format looks correct.",
-            "[ ] Hash / byte comparison matches trusted source.",
-            "[ ] Temporary recovery copies removed per policy.",
+            "[ ] Open the restored files and check them.",
+            "[ ] Delete any copies you no longer need.",
+            "[ ] Put this document back in its safe place.",
         ),
-        "verified_sha_label": "Verified output SHA-256:",
-        "data_entry_label": "Data Entry Block",
-        "verify_label": "Verify",
-        "index_label": "Idx",
+        "restored_on_label": "Restored on (date):",
+        "data_entry_label": "Text",
+        "verify_label": "Checked",
+        "index_label": "Line",
     }
+    if meta is not None and meta.quorum_value:
+        copy["shards_needed_label"] = _SHARDS_NEEDED_LABEL
+    origin_kind = _origin_kind(context)
+    if origin_kind == "extension":
+        label = _extension_label(_origin_extension_index(context))
+        copy |= {
+            "subtitle": _extension_subtitle(context, fallback=f"{label} - Encrypted files as text"),
+            **_guidance(_extension_dependencies(context, compact=True)),
+            "warning_body": f"This is {label.lower()}. {_extension_dependencies(context)}",
+            "origin_badge": label,
+        }
+    elif origin_kind == "rebuilt_backup":
+        copy |= {
+            "subtitle": "Rebuilt backup as ciphertext",
+            "warning_body": f"This is the rebuilt backup. {copy['warning_body']}",
+            "origin_badge": "Rebuilt Backup",
+        }
+    copy["workspace_checklist"] = (
+        "[ ] A computer you trust, with the network off.",
+        "[ ] The Ethernity app or the recovery kit.",
+        _recovery_access_check(context, meta),
+    )
+    return copy
 
 
 def _kit_guide_copy() -> dict[str, object]:
     scan = (
-        "Scan QR 1, then QR 2.",
+        "Scan START 01, then START 02. Both are printed twice.",
         "Copy both scans, in that order, into one plain-text file.",
         "Save as start.html and open it in a browser.",
-        "Paste QR 3 onwards into the page in any order.",
+        "Paste the other codes into the page in any order.",
     )
     open_steps = (
-        "When all parts are collected, choose Save recovery kit.",
+        "When the page says Ready to save, choose Save recovery kit.",
         "Open the downloaded HTML file.",
         "Disconnect before adding your backup and recovery secrets.",
     )
     help_steps = (
-        "Missing or damaged parts: rescan the QR numbers shown on the page.",
-        "Startup fails: recopy QR 1 and QR 2.",
+        "One or two codes will not scan: leave them out. The spares replace them.",
+        "Startup fails: use the START COPY codes.",
         "Browser support error: try a newer browser.",
     )
     storage = (
@@ -415,7 +424,7 @@ def _kit_guide_copy() -> dict[str, object]:
         "guide_security": security,
         "guide_checklist": (
             "Both startup codes saved in start.html.",
-            "Assembly page reports all parts collected.",
+            "Assembly page says Ready to save.",
             "Recovery kit downloaded as HTML.",
             "Kit opens without errors.",
             "Kit works while offline.",
@@ -434,37 +443,22 @@ def _kit_guide_copy() -> dict[str, object]:
 
 
 def _kit_document_copy(*, context: Mapping[str, object]) -> dict[str, object]:
-    origin_kind = _origin_kind(context)
-    if origin_kind == "recovery_kit":
-        return {
-            "title": "Recovery Kit",
-            "subtitle": "Standalone offline HTML bundle",
-            "header_guidance": "Start with QR 1 and QR 2; add remaining scans in any order",
-            "footer_guidance": "Start with QR 1 and QR 2; add remaining scans in any order",
-            "warning_title": "Critical Security Warning",
-            "warning_body": (
-                "Perform kit reconstruction in an offline environment. This standalone kit "
-                "document contains only recovery-app bundle fragments, not backup secrets."
-            ),
-            "checklist_label": "Security Verification Checklist",
-            "continuation_hint": (
-                "Create start.html from QR 1 and QR 2; paste the rest into that page."
-            ),
-            "origin_badge": "Recovery Kit",
-        }
-    return {
+    copy: dict[str, object] = {
         "title": "Recovery Kit",
-        "subtitle": "Offline HTML bundle",
-        "header_guidance": "Start with QR 1 and QR 2; add remaining scans in any order",
-        "footer_guidance": "Start with QR 1 and QR 2; add remaining scans in any order",
-        "warning_title": "Critical Security Warning",
+        "subtitle": "Browser app that restores your backup",
+        "strip_notice": "This kit restores your backup. It holds none of your files",
+        **_guidance("Any two PART codes can be missing"),
+        "warning_title": "This kit holds no backup data",
         "warning_body": (
-            "Perform kit reconstruction in an offline environment. Keep this document "
-            "separate from shard and recovery documents."
+            "It holds only the app that restores your files. Keep it apart from your backup "
+            "documents."
         ),
-        "checklist_label": "Security Verification Checklist",
-        "continuation_hint": "Create start.html from QR 1 and QR 2; paste the rest into that page.",
+        "checklist_label": "Check your kit",
+        "continuation_hint": "Create start.html from START 01 and 02; paste the rest into it.",
     }
+    if _origin_kind(context) == "recovery_kit":
+        copy["origin_badge"] = "Recovery Kit"
+    return copy
 
 
 def _shard_recovery_notice(threshold: int, *, secret: str) -> str:
@@ -473,119 +467,193 @@ def _shard_recovery_notice(threshold: int, *, secret: str) -> str:
     return f"This shard alone cannot recover the {secret}."
 
 
-def _shard_document_copy(*, context: Mapping[str, object]) -> dict[str, object]:
-    shard_index = _int_value(context.get("shard_index"), default=1)
-    shard_total = _int_value(context.get("shard_total"), default=1)
-    threshold = _int_value(context.get("shard_threshold"), default=shard_total)
-    origin = _origin_kind(context)
-    prefix = {
+def _shards_needed(threshold: int, total: int) -> str:
+    if total == 1:
+        return "only this shard"
+    if threshold == total:
+        return f"all {total} shards"
+    if threshold == 1:
+        return f"any one of the {total} shards"
+    return f"any {threshold} of the {total} shards"
+
+
+def _keep_shard_apart(total: int) -> str:
+    others = "" if total == 1 else " and the other shards"
+    return f"Keep it apart from the recovery document{others}."
+
+
+def _required_shard(shard: ShardPosition | None, doc_type: str) -> ShardPosition:
+    if shard is None:
+        raise ValueError(f"shard position is required for {doc_type!r} copy")
+    return shard
+
+
+def _shard_set_prefix(context: Mapping[str, object]) -> str:
+    return {
         "rebuilt_backup": "Rebuilt Backup ",
         "replacement_recovery": "Replacement ",
-    }.get(origin, "")
-    recovery_notice = _shard_recovery_notice(threshold, secret="secret")
-    guidance = (
-        "This shard alone recovers the secret"
-        if threshold == 1
-        else "Single shard cannot recover the secret"
+    }.get(_origin_kind(context), "")
+
+
+def _only_shard(context: Mapping[str, object], secret: str) -> str:
+    """Name the shard of a set of one. Counting it as 1 of 1 tells the holder nothing."""
+
+    return f"The only {secret} shard" + {
+        "rebuilt_backup": " of the rebuilt backup",
+        "replacement_recovery": " of the replacement set",
+    }.get(_origin_kind(context), "")
+
+
+def _shard_sheet_copy(
+    *,
+    context: Mapping[str, object],
+    shard: ShardPosition,
+    secret: str,
+    guidance: str,
+    warning: str,
+) -> dict[str, object]:
+    """Build the wording shared by passphrase and signing-key shards."""
+
+    handling = (
+        f"it recovers the {secret} by itself"
+        if shard.threshold == 1
+        else "keep it apart from the other shards"
     )
+    only = shard.total == 1
+    position = f"{shard.index} of {shard.total}"
+    name, caption = f"{secret.capitalize()} shard {position}", f"Shard {position}"
+    heading = f"Shard {shard.index:02d}"
+    if only:
+        # Older shards can still work, so the one shard of a replacement set is not the only one.
+        replacement = _origin_kind(context) == "replacement_recovery"
+        name = f"{'Replacement' if replacement else 'The only'} {secret} shard"
+        caption, heading = name, f"{secret.capitalize()} shard"
     copy: dict[str, object] = {
+        # A number with a full stop starts a line of recovery text, so a colon stands here.
+        "strip_notice": f"{name}: {handling}",
+        "qr_caption": caption,
+        "shard_heading": heading,
+        "shards_needed_count": "Only this one" if only else f"{shard.threshold} of {shard.total}",
+        "shards_needed_label": _SHARDS_NEEDED_LABEL,
+        "shards_needed": "Needed: only this shard"
+        if only
+        else f"Needed: {shard.threshold} of {shard.total} shards",
+        **_guidance(guidance),
+        "warning_title": "Keep this shard safe",
+        "warning_body": warning,
+        "manual_transcription_label": "Type this if the code will not scan",
+    }
+    origin_kind = _origin_kind(context)
+    if origin_kind == "rebuilt_backup":
+        copy["origin_badge"] = "Rebuilt Backup"
+    elif origin_kind == "replacement_recovery":
+        copy["origin_badge"] = "Replacement Shard Set"
+        # A replacement can be one missing shard, which works only together with older ones.
+        tested = "restored" if secret == "passphrase" else f"recovered the {secret}"
+        copy["replacement_warning"] = (
+            f"Do not destroy any older shard until you have {tested} once with the shards you "
+            "will keep."
+        )
+        copy["warning_body"] = f"{warning} {copy['replacement_warning']}"
+    return copy
+
+
+def _shard_document_copy(
+    *, context: Mapping[str, object], shard: ShardPosition
+) -> dict[str, object]:
+    shard_index, shard_total, threshold = shard.index, shard.total, shard.threshold
+    prefix = _shard_set_prefix(context)
+    if shard_total == 1:
+        subtitle = _only_shard(context, "passphrase")
+        position = f"This is {subtitle.replace('The', 'the', 1)}. "
+    else:
+        subtitle = f"{prefix}Shard {shard_index} of {shard_total}"
+        position = f"This is {prefix.lower()}shard {shard_index} of {shard_total}. "
+    if _origin_kind(context) == "replacement_recovery":
+        # A replacement needs this room for its warning, and its subtitle says the same.
+        position = ""
+    return {
+        **_shard_sheet_copy(
+            context=context,
+            shard=shard,
+            secret="passphrase",
+            guidance=(
+                "This shard alone recovers the passphrase"
+                if threshold == 1
+                else "One shard alone cannot recover the passphrase"
+            ),
+            warning=(
+                f"{position}{_shard_recovery_notice(threshold, secret='passphrase')} To restore "
+                f"without the passphrase, you need {_shards_needed(threshold, shard_total)} and "
+                f"the backup pages. {_keep_shard_apart(shard_total)}"
+            ),
+        ),
         "title": f"{prefix}Shard Document",
-        "subtitle": f"{prefix}Shard {shard_index} of {shard_total}",
-        "qr_caption": f"Shard {shard_index} of {shard_total}",
-        "header_guidance": guidance,
-        "footer_guidance": guidance,
-        "handling_guidance": f"Passphrase Shard // Store Separately // {guidance}",
-        "warning_title": "Critical Security Notice",
-        "warning_body": (
-            f"This document contains {prefix.lower()}shard {shard_index} of {shard_total}. "
-            f"{recovery_notice} "
-            f"Recovery requires {threshold}/{shard_total} shards. Keep this sheet secure and "
-            "separate from recovery documents and other shards."
-        ),
-        "manual_transcription_label": "Manual Transcription",
+        "subtitle": subtitle,
     }
-    if prefix:
-        copy["origin_badge"] = _origin_label(context)
-    if origin == "replacement_recovery":
-        copy["warning_body"] = (
-            str(copy["warning_body"]) + " Verify this set before retiring any older set."
-        )
-    return copy
 
 
-def _signing_key_shard_document_copy(*, context: Mapping[str, object]) -> dict[str, object]:
-    shard_index = _int_value(context.get("shard_index"), default=1)
-    shard_total = _int_value(context.get("shard_total"), default=1)
-    threshold = _int_value(context.get("shard_threshold"), default=shard_total)
-    origin = _origin_kind(context)
-    prefix = {
-        "rebuilt_backup": "Rebuilt Backup ",
-        "replacement_recovery": "Replacement ",
-    }.get(origin, "")
-    recovery_notice = _shard_recovery_notice(threshold, secret="signing key")
-    append_permission = (
-        "This shard alone can authorize future extensions."
-        if threshold == 1
-        else "A quorum can authorize future extensions."
-    )
-    guidance = (
-        "This shard alone recovers the signing key"
-        if threshold == 1
-        else "Store apart from passphrase and sibling signing-key shards"
-    )
-    copy: dict[str, object] = {
+def _signing_key_shard_document_copy(
+    *, context: Mapping[str, object], shard: ShardPosition
+) -> dict[str, object]:
+    threshold = shard.threshold
+    prefix = _shard_set_prefix(context)
+    if shard.total == 1:
+        subtitle = _only_shard(context, "signing key")
+    else:
+        origin = f"{prefix.rstrip()} - " if prefix else ""
+        subtitle = f"{origin}Signing key shard {shard.index} of {shard.total}"
+    return {
+        **_shard_sheet_copy(
+            context=context,
+            shard=shard,
+            secret="signing key",
+            guidance=(
+                "This shard alone recovers the signing key"
+                if threshold == 1
+                else "Keep apart from the other shards"
+            ),
+            warning=(
+                f"{_shard_recovery_notice(threshold, secret='signing key')} {_SIGNING_KEY_PURPOSE}"
+            ),
+        ),
         "title": f"{prefix}Signing Key Shard",
-        "subtitle": f"{prefix.rstrip()} - Signing key shard {shard_index} of {shard_total}"
-        if prefix
-        else f"Signing key shard {shard_index} of {shard_total}",
-        "qr_caption": f"Shard {shard_index} of {shard_total}",
-        "header_guidance": guidance,
-        "footer_guidance": guidance,
-        "warning_title": "Critical Security Notice",
-        "warning_body": (
-            f"{recovery_notice} {append_permission} "
-            "Store apart from passphrase documents and other signing-key shards."
-        ),
-        "key_share_label": "Key Share",
+        "subtitle": subtitle,
+        "key_share_label": "Shard",
         "document_id_label": "Document ID",
-        "empty_fallback_text": "No fallback payload on this page.",
     }
-    if prefix:
-        copy["origin_badge"] = _origin_label(context)
-    if origin == "replacement_recovery":
-        copy["warning_body"] = (
-            str(copy["warning_body"]) + " Verify this set before retiring any older set."
-        )
-    return copy
+
+
+def _lists_shards(context: Mapping[str, object]) -> bool:
+    """Say whether a kit index lists shards. Without a list it speaks of them."""
+
+    rows = context.get("inventory_rows")
+    if not isinstance(rows, Sequence) or not rows:
+        return True
+    return any(
+        "SHARD-" in str(row.get("component_id", "")) for row in rows if isinstance(row, Mapping)
+    )
 
 
 def _kit_index_document_copy(*, context: Mapping[str, object]) -> dict[str, object]:
-    origin_kind = _origin_kind(context)
-    if origin_kind == "rebuilt_backup":
-        return {
-            "title": "Rebuilt Backup Recovery Kit Index",
-            "subtitle": "Rebuilt Backup - Inventory + Handling Log",
-            "header_guidance": "Inventory record only; keep separate from backup recovery docs",
-            "footer_guidance": "Inventory record only; keep separate from backup recovery docs",
-            "warning_title": "Critical Security Warning",
-            "warning_body": (
-                "This document is an inventory index for the rebuilt backup only. Keep "
-                "it separate from shard and recovery documents."
-            ),
-            "hardware_inventory_label": "Hardware Inventory",
-            "handling_log_label": "Handling Log",
-            "origin_badge": "Rebuilt Backup",
-        }
-    return {
+    shards = _lists_shards(context)
+    copy: dict[str, object] = {
         "title": "Recovery Kit Index",
-        "subtitle": "Inventory + Handling Log",
-        "header_guidance": "Inventory record only; keep separate from shard/recovery docs",
-        "footer_guidance": "Inventory record only; keep separate from shard/recovery docs",
-        "warning_title": "Critical Security Warning",
+        "subtitle": "What was printed and where it is kept",
+        "strip_notice": "This is a list of the printed sheets. It holds none of your files",
+        **_guidance(f"Keep apart from recovery document{' and shards' if shards else ''}"),
+        "warning_title": "This list shows where to find everything",
         "warning_body": (
-            "This document is an inventory index only. Keep it separate from shard and "
-            "recovery documents."
+            "Write down who keeps each document and where. Keep the list apart from "
+            f"{'the shards and ' if shards else ''}the recovery document."
         ),
-        "hardware_inventory_label": "Hardware Inventory",
+        "hardware_inventory_label": "Printed documents",
         "handling_log_label": "Handling Log",
     }
+    if _origin_kind(context) == "rebuilt_backup":
+        copy |= {
+            "title": "Rebuilt Backup Recovery Kit Index",
+            "warning_body": f"This is the list for the rebuilt backup. {copy['warning_body']}",
+            "origin_badge": "Rebuilt Backup",
+        }
+    return copy

@@ -39,7 +39,7 @@ from ethernity.render.doc_types import (
     DOC_TYPE_SHARD,
 )
 from ethernity.render.recovery_meta import RecoveryMeta
-from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs
+from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs, ShardPosition
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,7 @@ class RenderService:
 
     config: AppConfig
     on_page: Callable[[str, int, int], None] | None = None
+    on_checked_page: Callable[[str, int, int], None] | None = None
 
     def base_context(self, extra: dict[str, object] | None = None) -> dict[str, object]:
         """Build a document context and merge caller-provided fields."""
@@ -123,7 +124,6 @@ class RenderService:
         frames: Sequence[Frame],
         output_path: str | Path,
         *,
-        key_lines: Sequence[str],
         recovery_meta: RecoveryMeta,
         fallback_sections: Sequence[FallbackSection] | None = None,
         context: dict[str, object] | None = None,
@@ -137,7 +137,6 @@ class RenderService:
             output_path=output_path,
             context=context,
             render_qr=False,
-            key_lines=key_lines,
             recovery_meta=recovery_meta,
             fallback_sections=fallback_sections,
             doc_type=DOC_TYPE_RECOVERY,
@@ -153,7 +152,7 @@ class RenderService:
         *,
         shard_index: int,
         shard_total: int,
-        shard_threshold: int | None = None,
+        shard_threshold: int,
         qr_payloads: Sequence[bytes | str] | None = None,
         doc_type: str | None = None,
         design_name: str | None = None,
@@ -166,15 +165,8 @@ class RenderService:
         return self._build_inputs(
             frames=[frame],
             output_path=output_path,
-            context=self.base_context(
-                {
-                    "shard_index": shard_index,
-                    "shard_total": shard_total,
-                    "shard_threshold": (
-                        shard_total if shard_threshold is None else shard_threshold
-                    ),
-                }
-            ),
+            context=None,
+            shard=ShardPosition(index=shard_index, total=shard_total, threshold=shard_threshold),
             qr_payloads=qr_payloads,
             fallback_sections=(FallbackSection(label=None, frame=frame),),
             doc_type=resolved_doc_type,
@@ -248,8 +240,8 @@ class RenderService:
         qr_payloads: Sequence[bytes | str] | None = None,
         render_qr: bool = True,
         render_fallback: bool = True,
-        key_lines: Sequence[str] | None = None,
         recovery_meta: RecoveryMeta | None = None,
+        shard: ShardPosition | None = None,
         fallback_sections: Sequence[FallbackSection] | None = None,
         doc_type: str,
         design_name: str,
@@ -271,11 +263,12 @@ class RenderService:
             qr_payloads=qr_payloads,
             render_qr=render_qr,
             render_fallback=render_fallback,
-            key_lines=key_lines,
             recovery_meta=recovery_meta,
+            shard=shard,
             fallback_sections=fallback_sections,
             layout_debug_json_path=layout_debug_json_path,
             origin=origin,
             page_size=resolve_paper_size(self.config.paper_size),
             on_page=self.on_page,
+            on_checked_page=self.on_checked_page,
         )

@@ -16,17 +16,17 @@ from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from functools import cache
 from pathlib import Path
-from typing import Final, Literal, cast
+from typing import Final, Literal
 
 import zxingcpp
-from PIL import Image, ImageChops, ImageOps, ImageStat
+from PIL import Image
 from pypdf import PdfReader
 
 from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType
 from ethernity.page_sizes import (
     DEFAULT_PAPER_SIZE_NAME,
-    PaperSize,
     normalize_paper_size_name,
+    paper_size_names,
     resolve_paper_size,
 )
 from ethernity.qr.scan import scan_qr_payloads
@@ -35,7 +35,6 @@ from ethernity.render.checks import validate_fallback_summary
 from ethernity.render.design_style import load_page_template
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.direct_pdf.artwork import expanded_elements
-from ethernity.render.direct_pdf.page_geometry import registered_paper_sizes
 from ethernity.render.doc_types import (
     DOC_TYPE_KIT,
     DOC_TYPE_KIT_INDEX,
@@ -45,6 +44,7 @@ from ethernity.render.doc_types import (
     DOC_TYPE_SIGNING_KEY_SHARD,
 )
 from ethernity.render.recovery_meta import build_recovery_meta
+from ethernity.render.template import FallbackLines, LayoutElement, Template
 from ethernity.render.types import (
     ComponentLayout,
     DocumentOrigin,
@@ -53,6 +53,7 @@ from ethernity.render.types import (
     RenderInputs,
     RenderRect,
     RenderResult,
+    ShardPosition,
 )
 from ethernity.render.validation import expected_physical_qr_payloads
 
@@ -67,15 +68,9 @@ MANIFEST_NAME: Final = "manifest.json"
 DIRECT_RENDERER_NAME: Final[RendererName] = "direct"
 _DOC_ID: Final = b"\x88" * DOC_ID_LEN
 _CREATED_TIMESTAMP_UTC: Final = "2026-07-06 12:00 UTC"
-_REGION_BANDS: Final = (
-    ("header", 0.0, 0.24),
-    ("body", 0.24, 0.87),
-    ("footer", 0.87, 1.0),
-)
 VISUAL_REVIEW_NOTE: Final = (
-    "Raster deltas are diagnostics for reviewing visual drift, not pixel-perfect pass/fail "
-    "criteria. Preserve the existing render style, layout intent, hierarchy, and tone; "
-    "document intentional bug-fix deviations."
+    "Review the rendered pages for changes to layout, typography and artwork. "
+    "Document intentional changes."
 )
 _PAGE_LABEL_PATTERN: Final = re.compile(
     r"(?<![A-Z])PAGE\s+\d+\s*/\s*\d+\b",
@@ -110,14 +105,6 @@ class VisualBaselineCase:
     design: str
     doc_type: str
     paper_size: str = DEFAULT_PAPER_SIZE_NAME
-    page_spec: PaperSize | None = None
-
-    def __post_init__(self) -> None:
-        if (
-            self.page_spec is not None
-            and normalize_paper_size_name(self.paper_size) != self.page_spec.name
-        ):
-            raise ValueError("page_spec name must match paper_size")
 
     @property
     def case_id(self) -> str:
@@ -173,34 +160,6 @@ class RenderedBaseline:
 
 
 @dataclass(frozen=True)
-class ImageRegionDiagnostic:
-    """Pixel delta diagnostics for a named page region."""
-
-    name: str
-    bbox_px: tuple[int, int, int, int]
-    mean_abs_delta: float
-    rms_delta: float
-    max_abs_delta: int
-
-
-@dataclass(frozen=True)
-class ImageDeltaDiagnostic:
-    """Per-page raster diagnostic between a reference and candidate image."""
-
-    page_number: int
-    status: str
-    reference_png: str
-    candidate_png: str
-    diff_png: str | None = None
-    mean_abs_delta: float | None = None
-    rms_delta: float | None = None
-    max_abs_delta: int | None = None
-    width_px: int | None = None
-    height_px: int | None = None
-    regions: tuple[ImageRegionDiagnostic, ...] = ()
-
-
-@dataclass(frozen=True)
 class BaselineCaseReport:
     """Manifest entry for a rendered diagnostic case."""
 
@@ -210,8 +169,8 @@ class BaselineCaseReport:
     paper_size: str
     direct_supported: bool
     renders: tuple[RenderedBaseline, ...]
-    diagnostics: tuple[ImageDeltaDiagnostic, ...]
-    page_spec: PaperSize | None = None
+    # Version 10 retains this empty field from the two-renderer comparison.
+    diagnostics: tuple[()] = ()
 
 
 @dataclass(frozen=True)
@@ -234,9 +193,7 @@ def discover_design_cases(
     """Discover supported design/document pairs from built-in design manifests."""
 
     selected_paper_sizes = tuple(
-        paper_sizes
-        if paper_sizes is not None
-        else sorted(name.upper() for name in registered_paper_sizes())
+        paper_sizes if paper_sizes is not None else sorted(paper_size_names())
     )
     cases: list[VisualBaselineCase] = []
     for design, manifest in list_design_definitions().items():
@@ -334,15 +291,13 @@ def render_visual_baselines(
                 design=case.design,
                 doc_type=case.doc_type,
                 paper_size=case.paper_size,
-                page_spec=case.page_spec,
                 direct_supported=supports_direct_baseline(case),
                 renders=(rendered,),
-                diagnostics=(),
             )
         )
 
     report = BaselineReport(
-        schema_version=9,
+        schema_version=10,
         visual_review_note=VISUAL_REVIEW_NOTE,
         output_dir=str(output_dir),
         cases=tuple(case_reports),
@@ -712,13 +667,9 @@ def validate_qr_scans(
 
 
 def requires_manual_fallback_line_numbers(case: VisualBaselineCase) -> bool:
-    """Return whether this design/document renders explicitly numbered manual fallback rows."""
+    """Return whether this design/document numbers its manual fallback rows."""
 
-    page = case.page_spec or resolve_paper_size(case.paper_size)
-    document = load_page_template(case.design, page).document(case.doc_type)
-    return document.recovery is not None or (
-        document.sheet is not None and document.sheet.numbering != "none"
-    )
+    return any(lines.number_style is not None for lines, _ in _fallback_holders(case))
 
 
 def is_manual_fallback_line_number_component(
@@ -735,45 +686,98 @@ def is_fallback_component(
     component_id: str,
     role: Literal["number", "payload", "panel"],
 ) -> bool:
-    """Match measured fallback components to their expanded template definitions."""
+    """Match measured components to the rows that print fallback lines.
 
-    return any(component_id.endswith(f"-{key}") for key in _fallback_component_keys(case, role))
+    The rows name their parts themselves: the number of a line ends in ``-number`` and its
+    words in ``-words``. The panel is the one the design draws behind the lines.
+    """
+
+    if role == "panel":
+        return any(component_id.endswith(f"-{key}") for key in _fallback_panel_keys(case))
+    if "-fallback-" not in component_id:
+        return False
+    if role == "number":
+        return requires_manual_fallback_line_numbers(case) and component_id.endswith("-number")
+    return component_id.endswith("-words")
 
 
 @cache
-def _fallback_component_keys(
-    case: VisualBaselineCase, role: Literal["number", "payload", "panel"]
-) -> tuple[str, ...]:
-    page = case.page_spec or resolve_paper_size(case.paper_size)
+def _fallback_holders(
+    case: VisualBaselineCase,
+) -> tuple[tuple[FallbackLines, tuple[LayoutElement, ...]], ...]:
+    """Return the lines of each page class and the panels the design draws behind them."""
+    page = resolve_paper_size(case.paper_size)
     template = load_page_template(case.design, page)
     document = template.document(case.doc_type)
-    if document.sheet:
-        elements = document.sheet.decoration if role == "panel" else document.sheet.row
-        if role == "panel" and not elements and not document.sheet.bottom_anchor:
-            elements = tuple(
-                element
-                for element in expanded_elements(template, document.first.elements)
-                if element.box == document.sheet.box
-            )
-    elif document.recovery:
-        profiles = (document.recovery.first, document.recovery.continuation)
-        elements = tuple(
-            element
-            for profile in profiles
-            for element in (profile.section if role == "panel" else profile.row)
-        )
+    if document.recovery:
+        pages = (document.first, document.page(2))
     else:
-        return ()
+        pages = (document.first,)
+    found = []
+    for art in pages:
+        elements = expanded_elements(template, art.elements) if document.recovery else art.elements
+        try:
+            holder, beside = _rows_holder(elements)
+        except LookupError:
+            continue
+        assert holder.stack is not None and holder.stack.lines is not None
+        lines = holder.stack.lines
+        if lines.section is not None:
+            behind: tuple[LayoutElement, ...] = (lines.section,)
+        elif document.recovery:
+            behind = ()
+        else:
+            behind = beside or tuple(
+                element
+                for element in expanded_elements(template, art.elements)
+                if element.box == holder.box and element.stack is None
+            )
+        found.append((lines, behind))
+    return tuple(found)
+
+
+@cache
+def _fallback_panel_keys(case: VisualBaselineCase) -> tuple[str, ...]:
+    page = resolve_paper_size(case.paper_size)
+    template = load_page_template(case.design, page)
     return tuple(
         element.key
-        for element in expanded_elements(template, elements)
-        if (
-            element.kind == "panel" and element.fill is not None
-            if role == "panel"
-            else element.kind == "text"
-            and (f"{{{role}}}" in element.text or f"{{{role}:" in element.text)
-        )
+        for _, behind in _fallback_holders(case)
+        for element in _drawn_elements(template, behind)
+        if element.kind == "panel" and element.fill is not None
     )
+
+
+def _rows_holder(
+    elements: Sequence[LayoutElement],
+) -> tuple[LayoutElement, tuple[LayoutElement, ...]]:
+    """Return the stack that holds the fallback lines and what is stacked with it."""
+    for element in elements:
+        if element.stack is None:
+            continue
+        if element.stack.lines:
+            return element, ()
+        for child in element.stack.children:
+            if child.stack is not None and child.stack.lines:
+                return child, element.stack.children
+        try:
+            return _rows_holder(element.stack.children)
+        except LookupError:
+            continue
+    raise LookupError("no stack holds fallback lines")
+
+
+def _drawn_elements(
+    template: Template, elements: Sequence[LayoutElement]
+) -> tuple[LayoutElement, ...]:
+    """Return what the elements draw, with stacks and components opened up."""
+    drawn: list[LayoutElement] = []
+    for element in elements:
+        if element.stack is not None:
+            drawn.extend(_drawn_elements(template, element.stack.children))
+        else:
+            drawn.extend(expanded_elements(template, (element,)))
+    return tuple(drawn)
 
 
 def pdf_poppler_warnings(pdf_path: Path) -> tuple[tuple[str, ...] | None, str | None]:
@@ -856,11 +860,11 @@ def scan_composited_pdf_qr_payloads(
         # PPM preserves the same RGB pixels without compressing and decoding temporary PNG images.
         page_paths = sorted(Path(tmp).glob("page-*.ppm"), key=lambda path: int(path.stem[5:]))
         for page_path in page_paths:
-            payloads.extend(_scan_page_in_reading_order(page_path, dpi=dpi))
+            payloads.extend(scan_page_in_reading_order(page_path, dpi=dpi))
         return tuple(payloads), None
 
 
-def _scan_page_in_reading_order(path: Path, *, dpi: int) -> tuple[bytes, ...]:
+def scan_page_in_reading_order(path: Path, *, dpi: int) -> tuple[bytes, ...]:
     """Read generated page images by physical rows rather than decoder discovery order."""
 
     with Image.open(path) as page:
@@ -868,6 +872,8 @@ def _scan_page_in_reading_order(path: Path, *, dpi: int) -> tuple[bytes, ...]:
     positioned = sorted(
         (result.position.top_left.y, result.position.top_left.x, bytes(result.bytes))
         for result in results
+        # The reader also reports Micro QR codes, and can find one in the corner of a QR code.
+        if result.format == zxingcpp.BarcodeFormat.QRCode
     )
     rows: list[list[tuple[int, int, bytes]]] = []
     tolerance_px = dpi / 25.4
@@ -883,7 +889,7 @@ def _scan_page_in_reading_order(path: Path, *, dpi: int) -> tuple[bytes, ...]:
 def build_sample_inputs(case: VisualBaselineCase, output_path: Path) -> RenderInputs:
     """Build stable synthetic render inputs for a visual baseline case."""
 
-    context = _base_context(case.page_spec.name if case.page_spec is not None else case.paper_size)
+    context = _base_context(case.paper_size)
     if case.doc_type == DOC_TYPE_MAIN:
         frames = tuple(
             _frame(
@@ -903,7 +909,7 @@ def build_sample_inputs(case: VisualBaselineCase, output_path: Path) -> RenderIn
             origin=DocumentOrigin(kind="root_backup"),
             render_qr=True,
             render_fallback=False,
-            page_size=case.page_spec,
+            page_size=resolve_paper_size(case.paper_size),
         )
 
     if case.doc_type == DOC_TYPE_RECOVERY:
@@ -924,7 +930,6 @@ def build_sample_inputs(case: VisualBaselineCase, output_path: Path) -> RenderIn
             origin=DocumentOrigin(kind="root_backup"),
             render_qr=False,
             render_fallback=True,
-            key_lines=_sample_key_lines(),
             recovery_meta=build_recovery_meta(
                 passphrase=" ".join(f"word{index:02d}" for index in range(1, 25)),
                 quorum_threshold=None,
@@ -935,7 +940,7 @@ def build_sample_inputs(case: VisualBaselineCase, output_path: Path) -> RenderIn
                 FallbackSection(label="AUTH FRAME", frame=auth_frame),
                 FallbackSection(label="MAIN FRAME", frame=main_frame),
             ),
-            page_size=case.page_spec,
+            page_size=resolve_paper_size(case.paper_size),
         )
 
     if case.doc_type in {DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD}:
@@ -945,19 +950,18 @@ def build_sample_inputs(case: VisualBaselineCase, output_path: Path) -> RenderIn
             total=1,
             data=b"s" * 900,
         )
-        shard_context = dict(context)
-        shard_context.update({"shard_index": 1, "shard_total": 3, "shard_threshold": 2})
         return RenderInputs(
             frames=(frame,),
             output_path=output_path,
-            context=shard_context,
+            context=context,
+            shard=ShardPosition(index=1, total=3, threshold=2),
             doc_type=case.doc_type,
             design_name=case.design,
             origin=DocumentOrigin(kind="root_backup"),
             render_qr=True,
             render_fallback=True,
             fallback_sections=(FallbackSection(label="SHARD PAYLOAD", frame=frame),),
-            page_size=case.page_spec,
+            page_size=resolve_paper_size(case.paper_size),
         )
 
     if case.doc_type == DOC_TYPE_KIT:
@@ -977,7 +981,7 @@ def build_sample_inputs(case: VisualBaselineCase, output_path: Path) -> RenderIn
             qr_payloads=payloads,
             render_qr=True,
             render_fallback=False,
-            page_size=case.page_spec,
+            page_size=resolve_paper_size(case.paper_size),
         )
 
     if case.doc_type == DOC_TYPE_KIT_INDEX:
@@ -991,7 +995,7 @@ def build_sample_inputs(case: VisualBaselineCase, output_path: Path) -> RenderIn
             qr_payloads=(),
             render_qr=False,
             render_fallback=False,
-            page_size=case.page_spec,
+            page_size=resolve_paper_size(case.paper_size),
         )
 
     raise ValueError(f"unsupported visual baseline doc_type: {case.doc_type}")
@@ -1051,129 +1055,6 @@ def rasterize_pdf_pages(
     )
 
 
-def build_image_pair_diagnostics(
-    output_dir: Path,
-    reference: RenderedBaseline,
-    candidate: RenderedBaseline,
-) -> tuple[ImageDeltaDiagnostic, ...]:
-    """Build paired raster diagnostics when both renders were rasterized."""
-
-    reference_paths = tuple(output_dir / path for path in reference.png_paths)
-    candidate_paths = tuple(output_dir / path for path in candidate.png_paths)
-    diagnostics: list[ImageDeltaDiagnostic] = []
-    for index, (reference_path, candidate_path) in enumerate(
-        zip(reference_paths, candidate_paths, strict=False),
-        start=1,
-    ):
-        diagnostics.append(
-            measure_png_pair_diagnostic(
-                output_dir,
-                reference_path,
-                candidate_path,
-                page_number=index,
-            )
-        )
-    if len(reference_paths) != len(candidate_paths):
-        diagnostics.append(
-            ImageDeltaDiagnostic(
-                page_number=min(len(reference_paths), len(candidate_paths)) + 1,
-                status="page-count-mismatch",
-                reference_png="",
-                candidate_png="",
-            )
-        )
-    return tuple(diagnostics)
-
-
-def measure_png_pair_diagnostic(
-    output_dir: Path,
-    reference_path: Path,
-    candidate_path: Path,
-    *,
-    page_number: int,
-) -> ImageDeltaDiagnostic:
-    """Measure diagnostic pixel deltas for one pair of rendered page images."""
-
-    with (
-        Image.open(reference_path) as reference_image,
-        Image.open(candidate_path) as candidate_image,
-    ):
-        reference_rgb = reference_image.convert("RGB")
-        candidate_rgb = candidate_image.convert("RGB")
-        status = "measured"
-        if reference_rgb.size != candidate_rgb.size:
-            reference_width, reference_height = reference_rgb.size
-            candidate_width, candidate_height = candidate_rgb.size
-            if (
-                abs(reference_width - candidate_width) <= 2
-                and abs(reference_height - candidate_height) <= 2
-            ):
-                width = min(reference_width, candidate_width)
-                height = min(reference_height, candidate_height)
-                reference_rgb = reference_rgb.crop((0, 0, width, height))
-                candidate_rgb = candidate_rgb.crop((0, 0, width, height))
-                status = "measured-normalized-size"
-            else:
-                return ImageDeltaDiagnostic(
-                    page_number=page_number,
-                    status="size-mismatch",
-                    reference_png=_relative_path(output_dir, reference_path),
-                    candidate_png=_relative_path(output_dir, candidate_path),
-                    width_px=candidate_rgb.size[0],
-                    height_px=candidate_rgb.size[1],
-                )
-
-        diff = ImageChops.difference(reference_rgb, candidate_rgb)
-        diff_path = candidate_path.with_name(f"diff-{page_number}.png")
-        ImageOps.autocontrast(diff).save(diff_path)
-        mean_delta, rms_delta, max_delta = _image_delta_stats(diff)
-        return ImageDeltaDiagnostic(
-            page_number=page_number,
-            status=status,
-            reference_png=_relative_path(output_dir, reference_path),
-            candidate_png=_relative_path(output_dir, candidate_path),
-            diff_png=_relative_path(output_dir, diff_path),
-            mean_abs_delta=mean_delta,
-            rms_delta=rms_delta,
-            max_abs_delta=max_delta,
-            width_px=reference_rgb.size[0],
-            height_px=reference_rgb.size[1],
-            regions=_region_diagnostics(diff),
-        )
-
-
-def _region_diagnostics(diff: Image.Image) -> tuple[ImageRegionDiagnostic, ...]:
-    width, height = diff.size
-    regions: list[ImageRegionDiagnostic] = []
-    for name, start_fraction, end_fraction in _REGION_BANDS:
-        top = max(0, min(height - 1, int(round(height * start_fraction))))
-        bottom = height if end_fraction >= 1.0 else int(round(height * end_fraction))
-        bottom = max(top + 1, min(height, bottom))
-        bbox = (0, top, width, bottom)
-        mean_delta, rms_delta, max_delta = _image_delta_stats(diff.crop(bbox))
-        regions.append(
-            ImageRegionDiagnostic(
-                name=name,
-                bbox_px=bbox,
-                mean_abs_delta=mean_delta,
-                rms_delta=rms_delta,
-                max_abs_delta=max_delta,
-            )
-        )
-    return tuple(regions)
-
-
-def _image_delta_stats(diff: Image.Image) -> tuple[float, float, int]:
-    stat = ImageStat.Stat(diff)
-    extrema = cast(tuple[tuple[int, int], ...], diff.getextrema())
-    max_delta = max(channel_max for _, channel_max in extrema)
-    return (
-        sum(stat.mean) / len(stat.mean),
-        sum(stat.rms) / len(stat.rms),
-        max_delta,
-    )
-
-
 def write_manifest(path: Path, report: BaselineReport) -> None:
     """Write the baseline report as deterministic, reviewable JSON."""
 
@@ -1195,7 +1076,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--paper-size",
         action="append",
-        choices=tuple(sorted(name.upper() for name in registered_paper_sizes())),
+        choices=tuple(sorted(paper_size_names())),
         default=[],
     )
     parser.add_argument("--rasterize", choices=("auto", "always", "never"), default="auto")
@@ -1267,14 +1148,6 @@ def _kit_context(base_context: dict[str, object]) -> dict[str, object]:
         }
     )
     return context
-
-
-def _sample_key_lines() -> tuple[str, ...]:
-    return (
-        "Passphrase: alpha bravo charlie delta echo foxtrot",
-        "Shard quorum: 2 of 3",
-        "Signing public key: 31313131313131313131313131313131",
-    )
 
 
 def _frame(frame_type: FrameType, *, index: int, total: int, data: bytes) -> Frame:

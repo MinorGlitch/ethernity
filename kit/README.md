@@ -9,8 +9,10 @@ in `dist/` and the Python package resources are build outputs.
 - `app.js` owns one state value and dispatches actions synchronously.
   `ui/` builds the fixed interface once and updates existing elements. User data
   enters the page through textContent/value, never HTML interpolation.
-  Collection diagnostics update when their records, selection, or recovered secret
+  The rows that show missing pages and shards update only when the collected records
   change. Typing and status messages leave those rows in place.
+- `frames_parse.js` reads pages and shards from the same box and decodes a whole paste
+  before adding any of it. `frames_apply.js` files each frame by its type.
 - `scanner/` owns camera start, stop, and disposal. Locking the kit, resetting, or
   leaving the page stops the camera. Late camera requests cannot restart it.
 - The reducer accepts patches and resets. Each accepted change advances the

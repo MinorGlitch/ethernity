@@ -15,9 +15,7 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 
-import { inspectEncryptedDownload } from "./recovery_input.js";
 import { makeZip } from "../lib/zip.js";
-import { reassembleCiphertext } from "./frames_cipher.js";
 import { downloadBlob, downloadBytes } from "./io.js";
 import { dispatchPatch, setErrorStatus, setLineStatus } from "./state_actions.js";
 
@@ -40,27 +38,6 @@ export function resolveExtractDownload(file) {
     filename: basename,
     bytes: file.data,
   };
-}
-
-export function downloadCipher(dispatch, getState) {
-  const current = getState();
-  const patch = {};
-  try {
-    const { record, error } = inspectEncryptedDownload(current);
-    if (error) throw new Error(error);
-    const ciphertext = reassembleCiphertext(record);
-    downloadBytes(ciphertext, "ciphertext.age");
-    setLineStatus(patch, "frameStatus", "Download started: ciphertext.age.", "ok");
-  } catch (err) {
-    setErrorStatus(patch, "frameStatus", err);
-  }
-  dispatchPatch(dispatch, getState, patch);
-}
-
-export function downloadDecryptedBackup(_dispatch, getState) {
-  const current = getState();
-  if (!current.decryptedBackup) return;
-  downloadBytes(current.decryptedBackup, "decrypted_backup.bin");
 }
 
 export function downloadExtract(_dispatch, getState, index) {

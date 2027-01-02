@@ -8,17 +8,15 @@ import {
   DOCUMENT_KIND_UPDATE,
   FRAME_TYPE_AUTH,
   FRAME_TYPE_MAIN,
+  textEncoder,
 } from "../app/constants.js";
 import { deriveSigningPublicKey } from "../app/auth.js";
-import { decodeExtensionDocumentHeader } from "../app/extensions/document.js";
 import { defaultExtensionChunker } from "../app/extensions/chunking.js";
-import { recoverLatestFromPlaintextDocuments as recoverPlaintextCore } from "../app/extensions/recovery.js";
-import { readDocumentHeader } from "../app/document_header.js";
 import { addFrame } from "../app/frames_apply.js";
 import { decodeFrame } from "../app/frames_protocol.js";
 import { encodeCbor } from "../lib/cbor.js";
 import { blake2b256 } from "../lib/blake2b.js";
-import { bytesToHex } from "../lib/bytes.js";
+import { bytesEqual, bytesToHex } from "../lib/bytes.js";
 import {
   createStore as createTestStore,
   buildFrame,
@@ -142,55 +140,59 @@ function createStore() {
   return createTestStore({ freshnessUnknownAcknowledged: true });
 }
 
-function documentFromPlaintext({ docId, ciphertextSeed, plaintext, signPub = ROOT_SIGN_PUB }) {
-  const docHash = blake2b256(ciphertextSeed);
-  const resolvedDocId = docId ?? docHash.slice(0, DOC_ID_LEN);
+function encryptedDocument(ciphertext, signPub = ROOT_SIGN_PUB) {
+  const docHash = blake2b256(ciphertext);
   return {
-    docId: resolvedDocId,
-    docIdHex: bytesToHex(resolvedDocId),
+    ciphertext,
     docHash,
     docHashHex: bytesToHex(docHash),
-    ciphertext: ciphertextSeed,
-    plaintext,
     authPayload: { version: 1, docHash, signPub, signature: SIGNATURE },
   };
 }
 
-function explicitPlaintextFreshness(documents, options = {}) {
-  const target = options.extensionTarget ?? "latest";
-  if (options.freshnessUnknownAcknowledged === true || target?.expectedHeadDocHashHex) {
-    return options;
-  }
-  if (target === "latest" || target?.kind === "latest") {
-    return { ...options, freshnessUnknownAcknowledged: true };
-  }
-  if (target?.kind === "doc_hash") {
-    return options;
-  }
-  if (target === "root" || target?.kind === "root" || target?.index === 0) {
-    const root = documents.find(
-      (document) => readDocumentHeader(document.plaintext).kind === DOCUMENT_KIND_BACKUP,
-    );
-    return {
-      ...options,
-      extensionTarget: { kind: "root", expectedHeadDocHashHex: root?.docHashHex },
-    };
-  }
-  if (target?.kind === "index") {
-    const selected = documents.find((document) => {
-      if (readDocumentHeader(document.plaintext).kind !== DOCUMENT_KIND_UPDATE) return false;
-      return decodeExtensionDocumentHeader(document.plaintext).index === target.index;
-    });
-    return {
-      ...options,
-      extensionTarget: { ...target, expectedHeadDocHashHex: selected?.docHashHex },
-    };
-  }
-  return options;
+function documentFromPlaintext({ docId, ciphertextSeed, plaintext, signPub }) {
+  const document = encryptedDocument(ciphertextSeed, signPub);
+  const resolvedDocId = docId ?? document.docHash.slice(0, DOC_ID_LEN);
+  return { ...document, docId: resolvedDocId, docIdHex: bytesToHex(resolvedDocId), plaintext };
 }
 
-function recoverLatestFromPlaintextDocuments(documents, options = {}) {
-  return recoverPlaintextCore(documents, explicitPlaintextFreshness(documents, options));
+function rootDocument(ciphertextByte, { signPub } = {}) {
+  return documentFromPlaintext({
+    ciphertextSeed: Uint8Array.of(ciphertextByte),
+    plaintext: buildRootPlaintext([{ path: "a.txt", data: textEncoder.encode("root") }]),
+    signPub,
+  });
+}
+
+function updateDocument(ciphertextByte, { index, root, parent = root, text, signPub }) {
+  return documentFromPlaintext({
+    ciphertextSeed: Uint8Array.of(ciphertextByte),
+    plaintext: buildExtensionPlaintext({
+      index,
+      parentDocHash: parent.docHash,
+      rootDocHash: root.docHash,
+      files: [{ path: "a.txt", data: textEncoder.encode(text) }],
+    }),
+    signPub,
+  });
+}
+
+function storeWithUpdate(rootByte, updateByte, text) {
+  const store = createStore();
+  const state = store.getState();
+  state.agePassphrase = "pw";
+  const root = rootDocument(rootByte);
+  const update = updateDocument(updateByte, { index: 1, root, text });
+  addSingleFrameDocument(state, root);
+  addSingleFrameDocument(state, update);
+
+  function plaintextFor(ciphertext) {
+    if (bytesEqual(ciphertext, root.ciphertext)) return root.plaintext;
+    if (bytesEqual(ciphertext, update.ciphertext)) return update.plaintext;
+    throw new Error("unexpected ciphertext");
+  }
+
+  return { store, root, update, plaintextFor };
 }
 
 function addSingleFrameDocument(
@@ -247,9 +249,11 @@ export {
   buildExtensionFileEntry,
   buildDocument,
   createStore,
+  encryptedDocument,
   documentFromPlaintext,
-  explicitPlaintextFreshness,
-  recoverLatestFromPlaintextDocuments,
+  rootDocument,
+  updateDocument,
+  storeWithUpdate,
   addSingleFrameDocument,
   docIdForCiphertext,
   verifiedSignature,

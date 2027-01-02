@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from ethernity.render.direct_pdf.components import TextBoxPlan
+from ethernity.render.direct_pdf.components import TextPlan
 from ethernity.render.direct_pdf.page import (
     DirectPdfPagePlan,
     PaintPlan,
@@ -54,6 +54,7 @@ def _page_layout(page_plan: DirectPdfPagePlan) -> PageLayout:
 def _component_layout(plan: PaintPlan) -> ComponentLayout:
     layout = plan.layout
     used_rect = getattr(layout, "used_rect", None)
+    ink_regions = getattr(layout, "ink_regions", None)
     return ComponentLayout(
         component_id=layout.component_id,
         rect=_render_rect(layout.rect),
@@ -67,21 +68,20 @@ def _component_layout(plan: PaintPlan) -> ComponentLayout:
         text_lines=(
             tuple(
                 RenderTextLine(
-                    line.text,
-                    line.x_mm,
-                    line.baseline_y_mm,
-                    (
-                        plan.fit.style.color.red,
-                        plan.fit.style.color.green,
-                        plan.fit.style.color.blue,
-                    ),
+                    piece.text,
+                    piece.x_mm,
+                    piece.baseline_y_mm,
+                    (piece.style.color.red, piece.style.color.green, piece.style.color.blue),
+                    piece.style.size_pt,
+                    piece.angle_deg,
                 )
-                for line in plan.lines
+                for piece in plan.placed_text
             )
-            if isinstance(plan, TextBoxPlan)
+            if isinstance(plan, TextPlan)
             else ()
         ),
-        text_metadata=plan.text_metadata if isinstance(plan, TextBoxPlan) else None,
+        text_metadata=plan.text_metadata if isinstance(plan, TextPlan) else None,
+        ink_regions=None if ink_regions is None else tuple(map(_render_rect, ink_regions)),
     )
 
 

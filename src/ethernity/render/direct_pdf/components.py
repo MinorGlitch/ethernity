@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
 
 from ethernity.render.direct_pdf.surface import PdfSurface
 from ethernity.render.direct_pdf.text_fit import (
@@ -14,6 +14,7 @@ from ethernity.render.direct_pdf.text_fit import (
     fit_text_to_width,
 )
 from ethernity.render.direct_pdf.types import PdfColor, PdfRect, TextStyle
+from ethernity.render.geometry import Outline, outline_bounds
 from ethernity.render.types import RenderTextMetadata
 
 MINIMUM_TEXT_SIZE_PT = 6.0
@@ -28,15 +29,6 @@ class TextAlign(StrEnum):
 
     def __str__(self) -> str:
         return f"{type(self).__name__}.{self.name}"
-
-
-class PdfComponent(Protocol):
-    """A direct-PDF component that can plan and paint itself."""
-
-    component_id: str
-
-    def plan(self, surface: PdfSurface, rect: PdfRect) -> object:
-        """Measure the component inside a rectangle and return a plan."""
 
 
 @dataclass(frozen=True)
@@ -180,6 +172,70 @@ class Ellipse:
 
 
 @dataclass(frozen=True)
+class VectorPathPlan:
+    """Measured plan for a drawing made of outlines."""
+
+    component_id: str
+    outlines: tuple[Outline, ...]
+    closed: bool
+    stroke: PdfColor | None
+    fill: PdfColor | None
+    line_width_mm: float
+    layout: BoxPlacement
+
+    def paint(self, surface: PdfSurface) -> None:
+        """Paint all outlines as one shape."""
+
+        surface.draw_path(
+            self.outlines,
+            closed=self.closed,
+            stroke=self.stroke,
+            fill=self.fill,
+            line_width_mm=self.line_width_mm,
+        )
+
+
+@dataclass(frozen=True)
+class VectorPath:
+    """A stroked and/or filled drawing of straight lines and curves."""
+
+    component_id: str
+    closed: bool = True
+    stroke: PdfColor | None = None
+    fill: PdfColor | None = None
+    line_width_mm: float = 0.2
+
+    def __post_init__(self) -> None:
+        _validate_component_id(self.component_id)
+        if self.stroke is None and self.fill is None:
+            raise ValueError("stroke or fill is required")
+        if self.line_width_mm <= 0:
+            raise ValueError("line_width_mm must be positive")
+
+    def plan(self, surface: PdfSurface, outlines: Sequence[Outline]) -> VectorPathPlan:
+        """Measure outlines given in page coordinates, with the ink of their line."""
+
+        _ = surface
+        lefts, tops, rights, bottoms = zip(*map(outline_bounds, outlines), strict=True)
+        reach = self.line_width_mm / 2 if self.stroke is not None else 0
+        left, top = min(lefts) - reach, min(tops) - reach
+        rect = PdfRect(left, top, max(rights) + reach - left, max(bottoms) + reach - top)
+        return VectorPathPlan(
+            component_id=self.component_id,
+            outlines=tuple(outlines),
+            closed=self.closed,
+            stroke=self.stroke,
+            fill=self.fill,
+            line_width_mm=self.line_width_mm,
+            layout=BoxPlacement(
+                component_id=self.component_id,
+                component_type="path",
+                rect=rect,
+            ),
+        )
+
+
+@dataclass(frozen=True)
 class RulePlan:
     """Measured plan for a filled rule."""
 
@@ -293,18 +349,21 @@ class Line:
 
 @dataclass(frozen=True)
 class ImageBoxPlan:
-    """Measured plan for an image box."""
+    """Measured plan for an image box.
+
+    ``code`` is which QR code of its document the image is, counted from zero.
+    """
 
     component_id: str
     rect: PdfRect
     image: bytes
-    image_type: str
     layout: BoxPlacement
+    code: int | None = None
 
     def paint(self, surface: PdfSurface) -> None:
         """Paint the planned image."""
 
-        surface.draw_image_bytes(self.image, self.rect, image_type=self.image_type)
+        surface.draw_image_bytes(self.image, self.rect)
 
 
 @dataclass(frozen=True)
@@ -313,7 +372,7 @@ class ImageBox:
 
     component_id: str
     image: bytes
-    image_type: str = ""
+    code: int | None = None
 
     def __post_init__(self) -> None:
         _validate_component_id(self.component_id)
@@ -329,12 +388,12 @@ class ImageBox:
             component_id=self.component_id,
             rect=rect,
             image=self.image,
-            image_type=self.image_type,
             layout=BoxPlacement(
                 component_id=self.component_id,
                 component_type="image",
                 rect=rect,
             ),
+            code=self.code,
         )
 
 
@@ -349,8 +408,23 @@ class TextLinePlacement:
 
 
 @dataclass(frozen=True)
+class PlacedText:
+    """One printed piece of text: where its baseline starts, and the style it has there."""
+
+    text: str
+    x_mm: float
+    baseline_y_mm: float
+    width_mm: float
+    style: TextStyle
+    angle_deg: float = 0
+
+
+@dataclass(frozen=True)
 class TextPlacement:
-    """Geometry and fit layout for a planned text box."""
+    """Geometry and fit layout for a planned text box.
+
+    Text that is not upright has ``ink_regions``, the bounds of its single glyphs.
+    """
 
     component_id: str
     rect: PdfRect
@@ -361,6 +435,7 @@ class TextPlacement:
     font_size_pt: float
     overflow: bool
     component_type: str = "text"
+    ink_regions: tuple[PdfRect, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -374,22 +449,52 @@ class TextBoxPlan:
     layout: TextPlacement
     text_metadata: RenderTextMetadata | None = None
 
+    @property
+    def placed_text(self) -> tuple[PlacedText, ...]:
+        """Return one piece for each line, in paint order."""
+
+        return _placed_lines(self.lines, self.fit.style)
+
     def paint(self, surface: PdfSurface) -> None:
         """Paint planned lines to a PDF surface."""
 
-        if self.text_metadata is not None:
-            surface.begin_text_metadata(self.text_metadata)
-        try:
-            for line in self.lines:
-                surface.draw_text(
-                    line.x_mm,
-                    line.baseline_y_mm,
-                    line.text,
-                    self.fit.style,
+        _paint_text(surface, self.placed_text, self.text_metadata)
+
+
+@dataclass(frozen=True)
+class PlacedTextPlan:
+    """Measured plan for text whose pieces have a place and a style of their own."""
+
+    component_id: str
+    placed_text: tuple[PlacedText, ...]
+    layout: TextPlacement
+    text_metadata: RenderTextMetadata | None = None
+
+    def paint(self, surface: PdfSurface) -> None:
+        """Paint the pieces in reading order."""
+
+        _paint_text(surface, self.placed_text, self.text_metadata)
+
+
+TextPlan = TextBoxPlan | PlacedTextPlan
+
+
+def _paint_text(
+    surface: PdfSurface, pieces: Sequence[PlacedText], metadata: RenderTextMetadata | None
+) -> None:
+    if metadata is not None:
+        surface.begin_text_metadata(metadata)
+    try:
+        for piece in pieces:
+            if piece.angle_deg:
+                surface.draw_turned_text(
+                    piece.x_mm, piece.baseline_y_mm, piece.text, piece.style, piece.angle_deg
                 )
-        finally:
-            if self.text_metadata is not None:
-                surface.end_text_metadata()
+            else:
+                surface.draw_text(piece.x_mm, piece.baseline_y_mm, piece.text, piece.style)
+    finally:
+        if metadata is not None:
+            surface.end_text_metadata()
 
 
 @dataclass(frozen=True)
@@ -444,7 +549,7 @@ class TextBox:
                 line_height_multiplier=self.line_height_multiplier,
             )
         except TextFitError as exc:
-            raise _component_text_fit_error(self.component_id, exc) from exc
+            raise component_text_fit_error(self.component_id, exc) from exc
         if fit.height_mm > rect.height_mm + 1e-9:
             raise TextFitError(
                 "text height exceeds box height",
@@ -465,36 +570,10 @@ class TextBox:
             )
 
         lines = _place_lines(surface, rect, fit, align=self.align)
-        used_x_mm = min((line.x_mm for line in lines), default=rect.x_mm)
-        used_right_mm = max(
-            (line.x_mm + line.width_mm for line in lines),
-            default=used_x_mm,
-        )
-        ink_metrics = [surface.text_ink_metrics(line.text, fit.style) for line in lines]
-        used_top_mm = min(
-            (
-                line.baseline_y_mm - metrics.ascent_mm
-                for line, metrics in zip(lines, ink_metrics, strict=True)
-            ),
-            default=rect.y_mm,
-        )
-        used_bottom_mm = max(
-            (
-                line.baseline_y_mm + metrics.descent_mm
-                for line, metrics in zip(lines, ink_metrics, strict=True)
-            ),
-            default=used_top_mm,
-        )
-        used_rect = PdfRect(
-            used_x_mm,
-            used_top_mm,
-            used_right_mm - used_x_mm,
-            used_bottom_mm - used_top_mm,
-        )
         layout = TextPlacement(
             component_id=self.component_id,
             rect=rect,
-            used_rect=used_rect,
+            used_rect=used_text_rect(surface, rect, _placed_lines(lines, fit.style)),
             policy=fit.policy,
             line_count=len(fit.lines),
             overflow_line_count=len(fit.overflow_lines),
@@ -511,7 +590,38 @@ class TextBox:
         )
 
 
-def _component_text_fit_error(component_id: str, exc: TextFitError) -> TextFitError:
+def used_text_rect(surface: PdfSurface, rect: PdfRect, pieces: Sequence[PlacedText]) -> PdfRect:
+    """Return the bounds of printed pieces; without any, an empty one at the start of the box."""
+
+    left_mm = min((piece.x_mm for piece in pieces), default=rect.x_mm)
+    right_mm = max((piece.x_mm + piece.width_mm for piece in pieces), default=left_mm)
+    ink_metrics = [surface.text_ink_metrics(piece.text, piece.style) for piece in pieces]
+    top_mm = min(
+        (
+            piece.baseline_y_mm - metrics.ascent_mm
+            for piece, metrics in zip(pieces, ink_metrics, strict=True)
+        ),
+        default=rect.y_mm,
+    )
+    bottom_mm = max(
+        (
+            piece.baseline_y_mm + metrics.descent_mm
+            for piece, metrics in zip(pieces, ink_metrics, strict=True)
+        ),
+        default=top_mm,
+    )
+    return PdfRect(left_mm, top_mm, right_mm - left_mm, bottom_mm - top_mm)
+
+
+def _placed_lines(lines: Sequence[TextLinePlacement], style: TextStyle) -> tuple[PlacedText, ...]:
+    return tuple(
+        PlacedText(line.text, line.x_mm, line.baseline_y_mm, line.width_mm, style) for line in lines
+    )
+
+
+def component_text_fit_error(component_id: str, exc: TextFitError) -> TextFitError:
+    """Return the same error with the component that it belongs to."""
+
     message = str(exc)
     details: dict[str, object] = {}
     if len(exc.args) >= 1:
@@ -537,7 +647,7 @@ def _place_lines(
         placements.append(
             TextLinePlacement(
                 text=line,
-                x_mm=_line_x(rect, width, align=align),
+                x_mm=aligned_x(rect, width, align=align),
                 baseline_y_mm=first_baseline_y + index * fit.line_height_mm,
                 width_mm=width,
             )
@@ -545,7 +655,9 @@ def _place_lines(
     return tuple(placements)
 
 
-def _line_x(rect: PdfRect, width_mm: float, *, align: TextAlign) -> float:
+def aligned_x(rect: PdfRect, width_mm: float, *, align: TextAlign) -> float:
+    """Return where a line of this width starts in the box."""
+
     if align == TextAlign.CENTER:
         return rect.x_mm + max(0.0, (rect.width_mm - width_mm) / 2.0)
     if align == TextAlign.RIGHT:
@@ -590,7 +702,8 @@ __all__ = [
     "MINIMUM_TEXT_SIZE_PT",
     "Panel",
     "PanelPlan",
-    "PdfComponent",
+    "PlacedText",
+    "PlacedTextPlan",
     "Rule",
     "RulePlan",
     "TextAlign",
@@ -598,4 +711,10 @@ __all__ = [
     "TextBoxPlan",
     "TextLinePlacement",
     "TextPlacement",
+    "TextPlan",
+    "VectorPath",
+    "VectorPathPlan",
+    "aligned_x",
+    "component_text_fit_error",
+    "used_text_rect",
 ]

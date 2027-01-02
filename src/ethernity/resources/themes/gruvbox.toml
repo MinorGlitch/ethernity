@@ -1,0 +1,12 @@
+# Gruvbox, the dark one, github.com/morhetz/gruvbox
+background = "#282828"
+foreground = "#ebdbb2"
+red = "#fb4934"
+orange = "#fe8019"
+green = "#b8bb26"
+cyan = "#8ec07c"
+blue = "#83a598"
+magenta = "#d3869b"
+accent = "#fabd2f"
+second = "#fe8019"
+key = "#fabd2f"

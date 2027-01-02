@@ -35,19 +35,11 @@ Each scenario folder includes:
 
 Top-level `index.json` maps profile names to profile index paths.
 
-## Regeneration
+## Keep these files as they are
 
-These committed outputs are historical compatibility files. Do not
-regenerate them for routine implementation, CLI, or renderer migrations. Only
-replace them as an intentional fixture-version change after reviewing file
-hash diffs and proving that old backups still restore.
+These are backups as the app made them at the time of v1.0. They prove that the
+app still opens them, so they are never made again. The app now writes a newer
+document version, and `build_golden.py` stops without changing anything when it
+is run with it.
 
-Regenerate all frozen sets from `tests/fixtures/v1_0/source` only for that
-intentional fixture-version work:
-
-```sh
-uv run python tests/fixtures/v1_0/golden/build_golden.py
-```
-
-This command is destructive for this folder: existing scenario outputs are
-replaced.
+The script stays as the record of how the files were made.

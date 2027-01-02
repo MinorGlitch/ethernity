@@ -63,6 +63,15 @@ class UiDefaults:
     no_color: bool = False
     no_animations: bool = False
     show_internals: bool = False
+    theme: str = "ethernity"
+    see_through: bool = False
+
+
+@dataclass(frozen=True)
+class UpdateDefaults:
+    """Whether the app looks for new versions."""
+
+    check: bool = False
 
 
 @dataclass(frozen=True)
@@ -80,6 +89,7 @@ class CliDefaults:
     recover: RecoverDefaults = field(default_factory=RecoverDefaults)
     add_files: AddFilesDefaults = field(default_factory=AddFilesDefaults)
     ui: UiDefaults = field(default_factory=UiDefaults)
+    updates: UpdateDefaults = field(default_factory=UpdateDefaults)
     debug: DebugDefaults = field(default_factory=DebugDefaults)
 
 

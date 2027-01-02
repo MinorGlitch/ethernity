@@ -1,0 +1,103 @@
+"""What the user can do with a result, and how it is left."""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+import pytest
+
+from ethernity.app.desk.screens import run as run_screen
+from ethernity.app.output_paths import ViewerLaunchError
+from tests.support.desk import some_records
+from tests.support.runs import FINGERPRINT, held_backup, open_run
+from tests.support.waiting import wait_for_the_test
+
+
+class Viewer:
+    """Stands in for the system's viewer. It can wait for the test, and can fail."""
+
+    def __init__(self) -> None:
+        self.opened: list[tuple[Path, ...]] = []
+        self.error: OSError | None = None
+        self.answer = threading.Event()
+        self.answer.set()
+
+    def __call__(self, paths: tuple[Path, ...]) -> None:
+        self.opened.append(paths)
+        wait_for_the_test(self.answer, "the viewer")
+        if self.error is not None:
+            raise self.error
+
+
+@pytest.fixture
+def viewer(monkeypatch: pytest.MonkeyPatch) -> Viewer:
+    stand_in = Viewer()
+    monkeypatch.setattr(run_screen, "open_documents", stand_in)
+    monkeypatch.setattr(run_screen, "open_folder", lambda folder: stand_in((folder,)))
+    return stand_in
+
+
+@pytest.mark.parametrize("way", ["o", "a click"])
+async def test_the_pdfs_open_and_get_a_tick(tmp_path: Path, viewer: Viewer, way: str) -> None:
+    async with open_run(held_backup(some_records(tmp_path))) as run:
+        await run.finish("Your backup is ready")
+        assert run.ticks == []
+        viewer.answer.clear()
+        await (run.click("Open and print at 100% size") if way == "a click" else run.press(way))
+        await run.desk.until(lambda: bool(viewer.opened), "the viewer")
+        assert run.ticks == []
+        viewer.answer.set()
+        await run.desk.until(lambda: run.ticks == ["Open and print at 100% size"], "the tick")
+        assert run.host.result is not None
+        assert viewer.opened == [run.host.result.output_paths]
+
+
+async def test_result_shortcuts_open_the_folder_and_copy_the_full_fingerprint(
+    tmp_path: Path, viewer: Viewer
+) -> None:
+    async with open_run(held_backup(some_records(tmp_path))) as run:
+        await run.finish("Your backup is ready")
+        await run.press("f")
+        await run.desk.until(lambda: bool(viewer.opened), "the viewer")
+        assert viewer.opened == [(tmp_path / "paper" / "backup-0123456789abcdef",)]
+
+        await run.press("y")
+        await run.wait_to_see("Sent to the clipboard")
+        assert run.host.clipboard == FINGERPRINT
+        await run.desk.until(lambda: run.ticks == ["Copy the fingerprint"], "the tick")
+
+
+@pytest.mark.parametrize("closed", [False, True])
+async def test_a_viewer_that_fails_is_told_also_after_the_result_was_closed(
+    tmp_path: Path, viewer: Viewer, closed: bool
+) -> None:
+    async with open_run(held_backup(some_records(tmp_path))) as run:
+        await run.finish("Your backup is ready")
+        viewer.answer.clear()
+        viewer.error = ViewerLaunchError("open [it] is not available on this computer.")
+        await run.press("enter")
+        await run.desk.until(lambda: bool(viewer.opened), "the viewer")
+        if closed:
+            await run.press("escape")
+            await run.answer()
+        viewer.answer.set()
+        await run.wait_to_see("The PDFs can't be opened", "open [it] is not")
+        assert closed or run.ticks == []
+
+
+async def test_a_result_stays_when_another_run_can_not_begin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with open_run(held_backup(some_records(tmp_path))) as run:
+        await run.start()
+        await run.go_before("begin 1")
+        run.run.error = LookupError("something")
+        await run.go_to_the_end()
+        ending = run.ending
+        monkeypatch.setattr(run.host, "begin_run", lambda: None)
+        await run.press("enter")
+        assert run.ending is ending
+        await run.press("down", "enter")
+        returned, act = await run.answer()
+        assert returned is ending and act == "go_back"

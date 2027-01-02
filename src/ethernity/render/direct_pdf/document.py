@@ -10,7 +10,6 @@ from ethernity.render.direct_pdf.assets import packaged_direct_pdf_assets
 from ethernity.render.direct_pdf.debug import write_direct_layout_debug_json
 from ethernity.render.direct_pdf.layout_report import build_direct_layout_report
 from ethernity.render.direct_pdf.page import DirectPdfPagePlan
-from ethernity.render.direct_pdf.page_geometry import resolve_page_geometry
 from ethernity.render.direct_pdf.surface import FpdfSurface, PdfSurface
 from ethernity.render.types import (
     FallbackSummary,
@@ -37,10 +36,16 @@ def build_document_surface(
 ) -> FpdfSurface:
     """Prepare the configured page geometry and bundled fonts for document planning."""
 
-    page = resolve_page_geometry(inputs)
-    surface = FpdfSurface(page_width_mm=page.width_mm, page_height_mm=page.height_mm)
+    surface = build_surface(inputs.paper.width_mm, inputs.paper.height_mm)
     if creation_date is not None:
         surface.set_creation_date(creation_date)
+    return surface
+
+
+def build_surface(width_mm: float, height_mm: float) -> FpdfSurface:
+    """Prepare a page of this size with the bundled fonts, to measure or to paint on."""
+
+    surface = FpdfSurface(page_width_mm=width_mm, page_height_mm=height_mm)
     packaged_direct_pdf_assets().register_fonts(surface)
     return surface
 
@@ -55,7 +60,19 @@ def render_document_plan(
     """Measure, diagnose, paint, and write one document through a common runner."""
 
     surface = build_document_surface(inputs, creation_date=creation_date)
+    try:
+        return _render_on(surface, inputs, style_name=style_name, builder=builder)
+    finally:
+        surface.close()
 
+
+def _render_on(
+    surface: FpdfSurface,
+    inputs: RenderInputs,
+    *,
+    style_name: str,
+    builder: DocumentPlanBuilder,
+) -> RenderResult:
     plan = builder(surface, inputs)
     layout_report = build_direct_layout_report(plan.page_plans)
     write_direct_layout_debug_json(

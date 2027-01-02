@@ -43,6 +43,8 @@ test("canonical CBOR validates integer and length widths inside nested values", 
 });
 
 test("canonical maps enforce length-first order and reject repeated wire keys", () => {
+  const mixed = { z: true, a: "text", arr: [1, -2, null, Uint8Array.of(1, 2, 3)], n: 1.5 };
+  assert.deepEqual(decodeCbor(encodeCbor(mixed)), mixed);
   const options = { preserveMapType: true };
   assert.deepEqual(
     decode("a22000181800", options),
@@ -68,7 +70,9 @@ test("canonical maps enforce length-first order and reject repeated wire keys", 
 
 test("canonical text keeps UTF-8 validation and binary fields remain independent copies", () => {
   assert.equal(decode("65c3a9e6b0b4"), "\u00e9\u6c34");
-  for (const hex of ["61ff", "62c080", "63eda080", "61c2", "63efbbbf"]) {
+  // U+FEFF is valid UTF-8 text; the Python reader accepts it, so the kit must too.
+  assert.equal(decode("63efbbbf"), "﻿");
+  for (const hex of ["61ff", "62c080", "63eda080", "61c2"]) {
     assert.throws(() => decode(hex), /deterministic CBOR/, hex);
   }
   const input = bytes("43010203");
@@ -90,6 +94,8 @@ test("every finite half float roundtrips with its wire type and rejects wider en
     view.setFloat64(1, number);
     assert.throws(() => decodeDeterministicCbor(wide, "probe"), /deterministic CBOR/);
   }
+  assert.equal(decodeCbor(bytes("f93e00")), 1.5);
+  assert.equal(decode("f93e00"), 1.5);
   assert.ok(Object.is(decode("f98000"), -0));
   assert.equal(Number.isInteger(decode("f93c00", { preserveFloatType: true })), false);
 });
@@ -130,8 +136,9 @@ test("CBOR rejects truncated items, trailing data, indefinite lengths and unsupp
   }
   assert.throws(() => decode("0000"), /extra CBOR data/);
   for (const hex of ["5f", "7f", "9f", "bf"]) {
-    assert.throws(() => decode(hex), /indefinite CBOR lengths/, hex);
+    assert.throws(() => decode(hex), /indefinite CBOR lengths not supported/, hex);
   }
   assert.throws(() => decode("c000"), /unsupported CBOR type/);
   assert.throws(() => decode("f800"), /unsupported CBOR simple value/);
+  assert.throws(() => encodeCbor(undefined), /unsupported CBOR value/);
 });

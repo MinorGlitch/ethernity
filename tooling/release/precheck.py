@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import time
 import tomllib
 import urllib.parse
 from typing import Any
 
 from tooling.release.github import GitHub, output, run
-from tooling.release.inventory import release_files, validate_tag
+from tooling.release.inventory import is_stable, release_files, validate_tag
 from tooling.release.publish import asset_names
 
 
@@ -88,9 +87,7 @@ def main() -> None:
     wait_for_ci(github, sha)
     draft = os.environ.get("REQUESTED_DRAFT") == "true"
     published = published_release(github, tag, draft=draft, prerelease=prerelease)
-    channels = (
-        not prerelease and not draft and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag) is not None
-    )
+    channels = not prerelease and not draft and is_stable(tag)
     output(
         tag=tag,
         commit_sha=sha,

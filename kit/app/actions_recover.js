@@ -81,7 +81,6 @@ export async function decryptCiphertext(dispatch, getState, options = {}) {
     );
     const current = getState();
     if (!isCurrentDecryptRequest(current, requestId)) return;
-    patch.decryptedBackup = result.selectedExtensionIndex === null ? result.decryptedBackup : null;
     patch.extractedFiles = result.files;
     patch.decryptStatus = recoveryResultStatus(result);
     patch.decryptStatus.lines.push(...ignoredPartialDocumentLines(input.collection));
@@ -144,8 +143,4 @@ function ignoredPartialDocumentLines({ incomplete, authOnly }) {
     );
   }
   return lines;
-}
-
-export function clearOutput(dispatch, getState) {
-  dispatchPatch(dispatch, getState, { extractedFiles: [], extractStatus: { lines: [], type: "" } });
 }

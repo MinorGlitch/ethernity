@@ -1,0 +1,12 @@
+# Catppuccin Latte, github.com/catppuccin/palette
+background = "#eff1f5"
+foreground = "#4c4f69"
+red = "#d20f39"
+orange = "#fe640b"
+green = "#40a02b"
+cyan = "#179299"
+blue = "#1e66f5"
+magenta = "#ea76cb"
+accent = "#8839ef"
+second = "#ea76cb"
+key = "#8839ef"

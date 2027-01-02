@@ -5,10 +5,18 @@ from pathlib import Path
 import click
 
 from ethernity.crypto.sharding import MAX_SHARES
-from ethernity.page_sizes import DEFAULT_PAPER_SIZE_NAME, paper_size_names, resolve_paper_size
-from ethernity.run.context import current_config_path
-from ethernity.run.execution import run_task
-from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
+from ethernity.jobs.replace import service
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
+from ethernity.jobs.shared.file_summary import display_path, format_count
+from ethernity.run import output
+from ethernity.run.commands import flags
+from ethernity.run.commands.recovery_inputs import (
+    recovery_options,
+    source_summary,
+    unlock_input_summary,
+)
+from ethernity.run.execution import command_errors, request_with_defaults
+from ethernity.run.passphrase import passphrase_options
 
 
 @click.command("replace-recovery-docs")
@@ -30,7 +38,7 @@ from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
     type=click.Path(dir_okay=False, path_type=Path),
     help="File containing existing backup QR payloads.",
 )
-@click.option("--passphrase", help="Passphrase to unlock the backup.")
+@passphrase_options("Passphrase to unlock the backup.")
 @click.option(
     "--recovery-document",
     "recovery_documents",
@@ -112,72 +120,134 @@ from ethernity.tasks.replace_recovery_docs import ReplaceRecoveryDocsTaskState
     type=click.IntRange(min=1),
     help="How many signing-key recovery documents to replace.",
 )
-@click.option(
-    "--paper",
-    "paper_size",
-    type=click.Choice(paper_size_names()),
-    default=DEFAULT_PAPER_SIZE_NAME,
-)
-@click.option("--design", default="sentinel", show_default=True, help="Built-in render style.")
-@click.option("--preview", is_flag=True, help="Preview the task without writing files.")
-@click.option("--yes", is_flag=True, help="Run without interactive confirmation.")
+@flags.paper
+@flags.design
+@flags.preview
+@flags.yes
 @click.pass_context
 def replace_recovery_docs(
     ctx: click.Context,
-    source_paths: tuple[Path, ...],
-    recovery_text_file: Path | None,
-    payloads_file: Path | None,
     passphrase: str | None,
-    recovery_documents: tuple[Path, ...],
-    recovery_payload_files: tuple[Path, ...],
-    signing_key_recovery_payload_files: tuple[Path, ...],
-    output_dir: Path | None,
-    expected_head_doc_hash: str | None,
-    allow_stale_head: bool,
-    recovery_threshold: int,
-    recovery_document_count: int,
-    create_passphrase_recovery: bool,
-    create_signing_key_recovery: bool,
-    signing_key_recovery_threshold: int | None,
-    signing_key_recovery_count: int | None,
-    passphrase_replacement_count: int | None,
-    signing_key_replacement_count: int | None,
-    paper_size: str,
-    design: str,
+    passphrase_file: Path | None,
     preview: bool,
     yes: bool,
+    **options: object,
 ) -> None:
     """Create replacement recovery documents for an existing backup."""
 
-    state = ReplaceRecoveryDocsTaskState(
-        source_paths=list(source_paths),
-        recovery_text_file=recovery_text_file,
-        payloads_file=payloads_file,
-        config_path=current_config_path(ctx),
-        passphrase=passphrase,
-        recovery_documents=list(recovery_documents),
-        recovery_payload_files=list(recovery_payload_files),
-        signing_key_recovery_payload_files=list(signing_key_recovery_payload_files),
-        output_dir=output_dir,
-        expected_head_doc_hash=expected_head_doc_hash,
-        allow_stale_head=allow_stale_head,
-        recovery_threshold=recovery_threshold,
-        recovery_document_count=recovery_document_count,
-        create_passphrase_recovery=create_passphrase_recovery,
-        create_signing_key_recovery=create_signing_key_recovery,
-        signing_key_recovery_threshold=signing_key_recovery_threshold,
-        signing_key_recovery_count=signing_key_recovery_count,
-        passphrase_replacement_count=passphrase_replacement_count,
-        signing_key_replacement_count=signing_key_replacement_count,
-        paper_size=resolve_paper_size(paper_size).name,
-        design=design,
+    with command_errors():
+        request = request_with_defaults(
+            ctx.obj,
+            ReplacementRecoveryRequest,
+            **recovery_options(ctx, passphrase, passphrase_file, **options),
+        )
+        if not _confirm_replace_recovery_docs(request, preview=preview, yes=yes):
+            return
+        result = service.replace_recovery_docs(request)
+    output.print_result(
+        "Replacement shards created.",
+        result.output_paths,
+        (
+            "Print every replacement shard at 100% (actual size).",
+            "Test recovery with scans of the required number of matching replacement shards.",
+            "Store the new shards before retiring the old set.",
+        ),
     )
-    run_task(
-        state,
-        not_ready_message="Replace recovery documents is not ready.",
+
+
+def _confirm_replace_recovery_docs(
+    request: ReplacementRecoveryRequest, *, preview: bool, yes: bool
+) -> bool:
+    issues, warnings = request.issues(), request.warnings()
+    errors = {issue.code for issue in issues if issue.severity == "error"}
+    selection = request.source_selection()
+    if selection is None:
+        source = "Choose backup documents."
+    elif selection.source_kind == "scanned_pages":
+        source = format_count(len(request.inputs.source_paths), "scanned page")
+    else:
+        source = source_summary(selection)
+    unlock = unlock_input_summary(request.inputs)
+    folder = display_path(request.output_dir) if request.output_dir is not None else None
+    if folder is None:
+        destination = "missing"
+    elif "REPLACE_RECOVERY_OUTPUT_EXISTS" in errors:
+        destination = "blocked"
+    else:
+        destination = "ready"
+    shards = f"{request.recovery_document_count} shards"
+    threshold = f"any {request.recovery_threshold} can restore"
+    items = [
+        ("Existing backup", source),
+        ("Unlock", unlock),
+        ("Destination", folder or "Not selected"),
+        ("Existing backup files", "Left unchanged"),
+    ]
+    if request.create_passphrase_recovery:
+        replacements = request.passphrase_replacement_count
+        if replacements is None:
+            items.append((shards, threshold))
+        else:
+            items.append(("Passphrase replacement shards", format_count(replacements, "shard")))
+    signing = _signing_key_shards(request)
+    if request.makes_signing_key_sheets:
+        items.append(("Signing-key shards", signing))
+    if files := request.signing_key_recovery_payload_files:
+        items.append(("Existing key payloads", format_count(len(files), "file")))
+
+    custom = any(warning.section == "recovery" for warning in warnings)
+    return output.confirm(
         preview=preview,
         yes=yes,
+        job="Replace recovery documents",
+        sections=(
+            ("Existing backup", "ready" if selection else "missing", source),
+            (
+                "Unlock existing backup",
+                "missing" if "REPLACE_RECOVERY_UNLOCK_REQUIRED" in errors else "ready",
+                unlock,
+            ),
+            _scan_version(request),
+            (
+                "Save replacement shards to",
+                destination,
+                folder or "No output folder selected.",
+            ),
+            (
+                "Signing-key recovery",
+                "ready" if request.makes_signing_key_sheets else "warning",
+                signing,
+            ),
+            (
+                "Shards",
+                "warning" if custom else "ready",
+                f"{request.recovery_document_count} new shards; {threshold}",
+            ),
+        ),
+        issues=issues,
+        title="Replacement shards to create",
+        items=items,
+        warnings=warnings,
     )
+
+
+def _signing_key_shards(request: ReplacementRecoveryRequest) -> str:
+    if not request.makes_signing_key_sheets:
+        return "No separate key shards"
+    if request.signing_key_replacement_count is not None:
+        return format_count(request.signing_key_replacement_count, "replacement shard")
+    needed, count = request.signing_key_recovery_quorum()
+    return f"{count} key shards; any {needed} can recover the key"
+
+
+def _scan_version(request: ReplacementRecoveryRequest) -> tuple[str, str, str]:
+    if not request.inputs.source_paths:
+        return "Scan version", "ready", "Recovery text or backup payload"
+    if request.expected_head_doc_hash is not None:
+        return "Scan version", "ready", "Latest fingerprint provided"
+    if request.allow_stale_head:
+        return "Scan version", "warning", "Latest loaded version accepted"
+    return "Scan version", "missing", "Confirm the scans contain the latest version"
 
 
 __all__ = ["replace_recovery_docs"]

@@ -1,4 +1,4 @@
-"""Local browser launcher for the existing Textual application."""
+"""Local browser launcher for the app that also runs in a terminal."""
 
 from __future__ import annotations
 
@@ -6,10 +6,11 @@ import asyncio
 import contextlib
 import json
 import secrets
+import signal
 import socket
 import sys
 import webbrowser
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 
 import psutil
@@ -27,7 +28,9 @@ else:
 
 HOST = "127.0.0.1"
 TEMPLATES = Path(__file__).with_suffix("")
-ICON_PATH = Path(__file__).parents[1] / "resources" / "icons" / "app.png"
+ICONS = Path(__file__).parents[1] / "resources" / "icons"
+# Drawn for browser tabs and the tray, where the full logo is too fine to read.
+SMALL_ICON_PATH = ICONS / "small.png"
 STOP_TIMEOUT = 3
 
 
@@ -52,6 +55,7 @@ class LocalAppService(AppService):
         write_str: Callable[[str], Awaitable[None]],
         close: Callable[[], Awaitable[None]],
         download_manager: DownloadManager,
+        app_arguments: Sequence[str] | None = None,
         desktop: bool = False,
         changed: Callable[[], None] = lambda: None,
         quit_requested: Callable[[], None] = lambda: None,
@@ -63,6 +67,7 @@ class LocalAppService(AppService):
             close=close,
             download_manager=download_manager,
         )
+        self.app_arguments = app_arguments
         self.desktop = desktop
         self.changed = changed
         self.quit_requested = quit_requested
@@ -71,8 +76,8 @@ class LocalAppService(AppService):
 
     def _build_environment(self, width: int = 80, height: int = 24) -> dict[str, str]:
         environment = super()._build_environment(width, height)
-        if self.desktop:
-            environment["TEXTUAL_DRIVER"] = "ethernity.app.desktop_session:DesktopDriver"
+        driver = "DesktopDriver" if self.desktop else "BrowserDriver"
+        environment["TEXTUAL_DRIVER"] = f"ethernity.app.desktop_session:{driver}"
         return environment
 
     async def on_meta(self, data: bytes) -> None:
@@ -93,11 +98,12 @@ class LocalAppService(AppService):
 
     async def finish(self) -> None:
         try:
-            if self.desktop and self._task is not None:
+            if self._task is not None:
                 await self.send_meta({"type": "ethernity.shutdown"})
                 # The UI exits only after its execution worker finishes. No deadline
                 # here: a timeout must never terminate an in-progress file commit.
-                await self._task
+                # Shield the reader, which would absorb a forced stop's cancellation.
+                await asyncio.shield(self._task)
                 if self._process is not None:
                     await self._process.wait()
         finally:
@@ -110,7 +116,7 @@ class LocalAppService(AppService):
         self, width: int = 80, height: int = 24
     ) -> asyncio.subprocess.Process:
         process = await asyncio.create_subprocess_exec(
-            *app_command(),
+            *(self.app_arguments or app_command()),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -167,7 +173,11 @@ class LocalServer(Server):
     """Keep the app on loopback and accept only the browser opened by this launch."""
 
     def __init__(
-        self, port: int, *, on_status: Callable[[DesktopStatus], None] | None = None
+        self,
+        port: int,
+        *,
+        on_status: Callable[[DesktopStatus], None] | None = None,
+        command: Sequence[str] | None = None,
     ) -> None:
         super().__init__(
             "ethernity",
@@ -177,6 +187,8 @@ class LocalServer(Server):
             templates_path=TEMPLATES,
             statics_path=TEMPLATES / "static",
         )
+        # Without a command, each session starts this installation's own app.
+        self.app_arguments = command
         self.token = secrets.token_urlsafe(32)
         self.cookie_name = f"ethernity-{port}"
         self.websockets: set[web.WebSocketResponse] = set()
@@ -204,6 +216,7 @@ class LocalServer(Server):
         self.on_status(status)
 
     async def shutdown_desktop(self) -> None:
+        """Refuse new sessions and wait, without a deadline, for open ones to finish."""
         self.quitting = True
         self.status_changed()
         services = tuple(self.services)
@@ -263,22 +276,23 @@ class LocalServer(Server):
         return app
 
     async def handle_icon(self, _request: web.Request) -> web.FileResponse:
-        return web.FileResponse(ICON_PATH)
+        return web.FileResponse(SMALL_ICON_PATH)
 
     async def on_startup(self, app: web.Application) -> None:
         # Announce the URL only after the listening socket is ready.
         pass
 
     async def on_shutdown(self, app: web.Application) -> None:
-        await asyncio.gather(*(ws.close(code=1001) for ws in tuple(self.websockets)))
+        # The server's own shutdown timeout starts after this and would stop a write.
+        await self.shutdown_desktop()
 
     async def handle_websocket(self, request: web.Request) -> web.WebSocketResponse:
         if self.quitting:
             raise web.HTTPServiceUnavailable(text="Ethernity is quitting.")
         websocket = web.WebSocketResponse(heartbeat=15)
         try:
-            width = max(20, min(500, int(request.query.get("width", "80"))))
-            height = max(10, min(200, int(request.query.get("height", "24"))))
+            width = max(20, min(500, int(request.query.get("width", "120"))))
+            height = max(10, min(200, int(request.query.get("height", "36"))))
         except ValueError as error:
             raise web.HTTPBadRequest(text="Invalid terminal size.") from error
 
@@ -305,6 +319,7 @@ class LocalServer(Server):
             write_str=write_str,
             close=close,
             download_manager=self.download_manager,
+            app_arguments=self.app_arguments,
             desktop=self.on_status is not None,
             changed=changed,
             quit_requested=self.quit_requested.set,
@@ -341,11 +356,32 @@ class LocalServer(Server):
             self.status_changed()
 
 
-def run_browser(*, open_browser: bool = True) -> None:
+class _HangupHandler:
+    """Stop the server once; a closing terminal can report the hangup repeatedly."""
+
+    def __init__(self) -> None:
+        self.received = False
+
+    def __call__(self) -> None:
+        # aiohttp treats a second GracefulExit as a forced stop that abandons writes.
+        if not self.received:
+            self.received = True
+            raise web.GracefulExit
+
+
+def run_browser(*, open_browser: bool = True, command: Sequence[str] | None = None) -> None:
+    """Serve the app that ``command`` starts, or this installation's own app without one."""
     # Reserve an available port instead of racing another local server for a fixed one.
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind((HOST, 0))
-        server = LocalServer(listener.getsockname()[1])
+        server = LocalServer(listener.getsockname()[1], command=command)
+
+        async def make_app() -> web.Application:
+            if sys.platform != "win32" and signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
+                # Closing this terminal would otherwise abandon the app processes.
+                # aiohttp already stops the same way on Ctrl+C and SIGTERM.
+                asyncio.get_running_loop().add_signal_handler(signal.SIGHUP, _HangupHandler())
+            return await server._make_app()
 
         def ready(_message: str) -> None:
             print(f"Ethernity is running locally at {server.browser_url}", flush=True)
@@ -359,7 +395,7 @@ def run_browser(*, open_browser: bool = True) -> None:
                     print("Open the link above in your browser.", flush=True)
 
         web.run_app(
-            server._make_app(),
+            make_app(),
             sock=listener,
             print=ready,
             access_log=None,

@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
 
 import click
 
-from ethernity.page_sizes import DEFAULT_PAPER_SIZE_NAME, paper_size_names, resolve_paper_size
-from ethernity.run.execution import run_task
-from ethernity.tasks.kit import KitVariant, PrintKitTaskState
+from ethernity.jobs.kit import service
+from ethernity.jobs.shared.file_summary import format_count
+from ethernity.page_sizes import paper_size_display_name
+from ethernity.run import output
+from ethernity.run.commands import flags
+from ethernity.run.execution import command_errors, request_with_defaults
 
 
 @click.command("print-kit")
@@ -24,44 +26,83 @@ from ethernity.tasks.kit import KitVariant, PrintKitTaskState
     show_default=True,
     help="Offline recovery kit variant.",
 )
-@click.option(
-    "--paper",
-    "paper_size",
-    type=click.Choice(paper_size_names()),
-    default=DEFAULT_PAPER_SIZE_NAME,
-)
-@click.option("--design", default="sentinel", show_default=True, help="Built-in render style.")
+@flags.paper
+@flags.design
 @click.option(
     "--qr-chunk-size",
     "chunk_size",
     type=click.IntRange(min=1),
     help="Payload bytes per QR chunk.",
 )
-@click.option("--preview", is_flag=True, help="Preview the task without writing files.")
-@click.option("--yes", is_flag=True, help="Run without interactive confirmation.")
+@click.option(
+    "--save-html",
+    is_flag=True,
+    help="Also save the kit as an HTML file next to the PDF.",
+)
+@flags.preview
+@flags.yes
+@click.pass_context
 def print_kit(
-    output_path: Path | None,
-    variant: str,
-    paper_size: str,
-    design: str,
-    chunk_size: int | None,
+    ctx: click.Context,
     preview: bool,
     yes: bool,
+    **options: object,
 ) -> None:
     """Create a printable offline recovery kit PDF."""
 
-    state = PrintKitTaskState(
-        output_path=output_path or PrintKitTaskState().output_path,
-        variant=cast(KitVariant, variant),
-        paper_size=resolve_paper_size(paper_size).name,
-        design=design,
-        chunk_size=chunk_size,
+    with command_errors():
+        request = request_with_defaults(ctx.obj, service.KitRequest, may_replace=yes, **options)
+        if not _confirm_kit(request, preview=preview, yes=yes):
+            return
+        result = service.create_kit(request)
+
+    steps = ("Print the PDF at 100% (actual size).",)
+    if result.html_path is not None:
+        steps += ("Keep the HTML file too. It opens in a browser without scanning the pages.",)
+    output.print_result(
+        f"Offline recovery kit created with {format_count(result.chunk_count, 'QR code')} "
+        f"from {format_count(result.bytes_total, 'byte')}.",
+        result.output_paths,
+        (*steps, "Keep the latest backup fingerprint separately to check for missing updates."),
     )
-    run_task(
-        state,
-        not_ready_message="Offline recovery kit is not ready.",
+
+
+def _confirm_kit(request: service.KitRequest, *, preview: bool, yes: bool) -> bool:
+    issue = service.check_kit(request)
+    warnings = request.output_warnings(issue)
+    variant = "Paste text" if request.variant == "lean" else "Paste text + scan QR codes"
+    setup = f"{paper_size_display_name(request.paper_size)}, {request.design.title()}"
+    automatic = request.chunk_size is None
+    density = "Automatic (recommended)" if automatic else f"{request.chunk_size} bytes per code"
+    if issue is not None:
+        status, pdf = "blocked", issue.message
+    else:
+        exists = any(warning.code == "KIT_OUTPUT_EXISTS" for warning in warnings)
+        status = "warning" if exists else "ready"
+        path = request.output_path
+        pdf = str(path)
+        if not path.is_absolute():
+            pdf += " (current folder)" if path.parent == Path(".") else " (relative)"
+        if exists:
+            pdf = f"Existing PDF: {pdf}"
+
+    items = [("PDF file", pdf)]
+    if issue is None and request.html_path is not None:
+        items.append(("HTML file", str(request.html_path)))
+    return output.confirm(
+        job="Offline recovery kit",
         preview=preview,
         yes=yes,
+        sections=(
+            ("Save PDF as", status, pdf),
+            ("Print setup", "ready", setup),
+            ("Kit type", "ready", variant),
+            ("QR sizing", "optional" if automatic else "warning", density),
+        ),
+        issues=(issue,) if issue is not None else (),
+        title="Offline recovery kit to create",
+        items=(*items, ("Kit type", variant), ("QR sizing", density)),
+        warnings=warnings,
     )
 
 

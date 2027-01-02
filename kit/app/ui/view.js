@@ -1,217 +1,105 @@
 /* Copyright (C) 2026 Alex Stoyanov. SPDX-License-Identifier: GPL-3.0-or-later */
 import { SCANNER_ENABLED } from "#kit-scanner";
 import { formatBytes } from "../format.js";
-import { createRecoveryEditor, recoveryTextField } from "./recovery_text.js";
-import {
-  selectActionState,
-  selectFrameCollectionComplete,
-  selectFrameDiagnostics,
-  selectOutputSummary,
-  selectRecoveredLabel,
-  selectShardDiagnostics,
-  selectShardInputs,
-} from "../state/selectors.js";
-import {
-  button,
-  field,
-  setButton,
-  setText,
-  setValue,
-  statusMarkup,
-  updateDiagnostics,
-  updateStatus,
-} from "./controls.js";
+import { selectActionState, selectOutputSummary, selectProgress } from "../state/selectors.js";
 
-function step(title, summary, body) {
-  return `<section class="panel step-shell"><div class="step-head">
-    <h2 class="step-heading">${title}</h2>${summary ? `<p class="step-summary">${summary}</p>` : ""}
-    </div><div class="step-content"><div class="step-layout">${body}</div></div></section>`;
-}
-
-function collector(id, inputId, label, action, extra = "") {
-  return `<div id="${id}-input" class="step-section">
-    ${recoveryTextField(inputId, label)}<div id="${id}-hint" class="hint" hidden></div>
-    <div class="collector-controls"><div class="row">${button(`${id}-add`, action)}</div>
-      ${SCANNER_ENABLED ? `<div id="${id}-scanner" class="scan-panel"></div>` : ""}</div>${extra}</div>`;
+function element(tag, text = "", className = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = className;
+  return node;
 }
 
 export function createView(root, downloadFile) {
-  root.innerHTML = `<main class="shell shell--blocked" id="offline-guard">
-    <section class="offline-guard-screen" aria-labelledby="offline-guard-title"><div class="offline-guard-card">
-      <h1 id="offline-guard-title" class="offline-guard-title">Recover files offline</h1>
-      <p>Turn off Wi-Fi and mobile data, and unplug any network cable.</p>
-      <p>Keep this tab open. It will continue when you're offline.</p>
-      ${button("use-online", "Use while online", "secondary")}</div></section></main>
-    <main class="shell" id="workspace" hidden><h1 class="app-title">Recovery Kit</h1><section class="workspace">
-    ${step(
-      "Add backup",
-      SCANNER_ENABLED
-        ? "Scan the QR codes or paste the text from your backup pages."
-        : "Paste the text from your backup pages.",
-      collector(
-        "backup",
-        "payload-text",
-        "Backup text",
-        "Add backup",
-        `<div class="row actions-secondary">${button("download-cipher", "Download encrypted file", "secondary")}${button("reset", "Start over", "ghost")}</div>`,
-      ) + statusMarkup("backup-status", { collection: true }),
-    )}
-    ${step(
-      "Recovery sheets",
-      "Use these to recover a passphrase or signing key. Skip this step if you already have your passphrase.",
-      collector("sheets", "shard-payload-text", "Recovery sheet text", "Add sheets") +
-        statusMarkup("sheets-status", {
-          collection: true,
-          fields:
-            field("shard-doc-hash", "Backup fingerprint", { readOnly: true }) +
-            field("shard-doc-id", "Document ID", { readOnly: true }) +
-            field("shard-sign-pub", "Signing public key", { readOnly: true }),
-        }) +
-        `<div id="secret-output" class="step-section" hidden>${field("recovered-secret", "Recovered secret", { readOnly: true, textarea: true })}<div class="row">${button("copy-secret", "Copy secret", "secondary")}</div></div>`,
-    )}
-    ${step(
-      "Recover files",
-      "",
-      `<div id="decrypt-input" class="step-section">
-      ${field("passphrase-input", "Passphrase", { type: "password" })}
-      <details id="recovery-options" class="details"><summary>Choose a version or check a fingerprint</summary><div class="step-section">
-        ${field("extension-target-input", "Version to recover", { hint: "Use latest for the newest version added, root for the original, an update number, or a full fingerprint." })}
-        ${field("expected-head-doc-hash-input", "Expected backup fingerprint", { hint: "Enter the full 64-character fingerprint from a record you kept separately to check the version." })}
-      </div></details><div><label class="freshness-acknowledgement" for="freshness-unknown-acknowledgement"><input id="freshness-unknown-acknowledgement" type="checkbox"><span>I understand these pages may not include the newest update.</span></label></div>
-      <div class="row">${button("decrypt", "Unlock backup")}${button("decrypt-root", "Recover original backup", "secondary")}</div></div>
-      <div id="decrypt-result" class="step-section" hidden>${statusMarkup("decrypt-status")}<div id="raw-download" class="row actions-secondary" hidden>${button("download-raw", "Download raw data", "secondary")}</div></div>
-      <div id="files-output" class="step-section" hidden><div id="files-heading" class="row row-between"><div><div class="step-section-label">Recovery complete</div><div id="output-summary" class="sub"></div></div><div class="row">${button("clear-output", "Clear", "ghost")}${button("download-zip", "Download ZIP", "secondary")}</div></div>
-        ${statusMarkup("extract-status")}<table id="files-table"><thead><tr><th>Path</th><th>Size</th><th>Download</th></tr></thead><tbody></tbody></table></div>`,
-    )}
-    </section></main>`;
-  const nodes = new Map(Array.from(root.querySelectorAll("[id]"), (node) => [node.id, node]));
-  const get = (id) => nodes.get(id);
-  const backupEditor = createRecoveryEditor(get("payload-text"));
-  const sheetEditor = createRecoveryEditor(get("shard-payload-text"));
-  const table = root.querySelector("tbody");
+  // Authored markup only. Recovery data is assigned through textContent/value below.
+  root.innerHTML = `<main id="offline-guard"><h1 id="offline-guard-title">Go offline first</h1>
+    <p>Turn off Wi-Fi and mobile data, and unplug any network cable. This page continues by itself.</p>
+    <button id="use-online">Use while online</button></main>
+    <main id="workspace" hidden><header><h1>Recovery Kit</h1><button id="reset">Start over</button></header>
+    <section><h2>1. Add your pages</h2>
+      <label for="payload-text">${SCANNER_ENABLED ? "Scan or paste" : "Paste or type"} your backup pages and recovery sheets, in any order.</label>
+      <textarea id="payload-text" rows="7" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+      <div class="row"><button id="add">Add</button>${SCANNER_ENABLED ? '<div id="scanner"></div>' : ""}</div>
+      <div id="progress"></div><div id="page-status" role="status"></div><output id="secret"></output></section>
+    <div><section><h2>2. Unlock</h2>
+      <label for="passphrase">Passphrase. Your recovery sheets fill this in.</label>
+      <input id="passphrase" spellcheck="false" autocomplete="off" autocapitalize="off">
+      <label class="row"><input id="freshness" type="checkbox"> I understand these pages may not include the newest update.</label>
+      <details><summary>Choose a version or check a fingerprint</summary>
+        <label for="version">Version: latest, root (the original), an update number or a fingerprint</label><input id="version">
+        <label for="fingerprint">Expected fingerprint, from a record you kept separately</label><input id="fingerprint"></details>
+      <button id="decrypt">Unlock</button><div id="decrypt-status" role="status"></div></section>
+    <section id="files" hidden><h2>3. Save your files</h2><p id="summary"></p><ul></ul>
+      <button id="download-zip" class="next">Download all as ZIP</button><div id="zip-status" role="status"></div></section></div></main>`;
+  const get = (id) => root.querySelector(`#${id}`);
   let previous = {};
-  let collectionComplete = false;
+  let previousWaiting = "";
+
+  function showStatus(id, ...statuses) {
+    get(id).replaceChildren(
+      ...statuses.flatMap(({ lines, type }) => lines.map((line) => element("p", line, type))),
+    );
+  }
 
   function update(state) {
-    // Collection patches replace these records. Text edits and status messages
-    // keep them, so neither needs to rebuild the diagnostic rows.
-    const documentsChanged =
-      state.documents !== previous.documents || state.primaryDocIdHex !== previous.primaryDocIdHex;
-    const shardsChanged =
-      state.shardSets !== previous.shardSets ||
-      state.activeShardSetKey !== previous.activeShardSetKey;
-    if (documentsChanged) {
-      collectionComplete = selectFrameCollectionComplete(state);
-      updateDiagnostics(get("backup-status"), selectFrameDiagnostics(state));
-    }
-    if (shardsChanged || state.recoveredShardSecret !== previous.recoveredShardSecret) {
-      updateDiagnostics(get("sheets-status"), selectShardDiagnostics(state));
-    }
     const actions = selectActionState(state);
-    backupEditor.update(state.payloadText);
-    sheetEditor.update(state.shardPayloadText);
-    setValue(get("passphrase-input"), state.agePassphrase);
-    setValue(get("extension-target-input"), state.extensionTargetText);
-    setValue(get("expected-head-doc-hash-input"), state.expectedHeadDocHashText);
-    get("freshness-unknown-acknowledgement").checked = state.freshnessUnknownAcknowledged;
-    get("backup-input").classList.toggle(
-      "input-collapsed",
-      collectionComplete && !state.payloadText.trim(),
-    );
-    get("sheets-input").classList.toggle(
-      "input-collapsed",
-      Boolean(state.recoveredShardSecret) && !state.shardPayloadText.trim(),
-    );
-    get("decrypt-input").classList.toggle(
-      "input-collapsed",
-      (actions.hasOutput || Boolean(state.decryptedBackup)) && !state.agePassphrase.length,
-    );
-    setButton(
-      get("backup-add"),
-      !state.isAddingFrames,
-      "",
-      state.isAddingFrames ? "Adding..." : "Add backup",
-    );
-    setButton(
-      get("sheets-add"),
-      !state.isAddingShards,
-      "",
-      state.isAddingShards ? "Adding..." : "Add sheets",
-    );
-    setButton(
-      get("download-cipher"),
-      actions.canDownloadCipher,
-      actions.downloadCipherDisabledReason,
-    );
-    updateStatus(get("backup-status"), state.frameStatus);
-    updateStatus(get("sheets-status"), state.shardStatus);
-    const shard = selectShardInputs(state);
-    setValue(get("shard-doc-hash"), shard.docHashHex);
-    setValue(get("shard-doc-id"), shard.docIdHex);
-    setValue(get("shard-sign-pub"), shard.signPubHex);
-    get("secret-output").hidden = !state.recoveredShardSecret;
-    setValue(get("recovered-secret"), state.recoveredShardSecret);
-    setText(root.querySelector('label[for="recovered-secret"]'), selectRecoveredLabel(state));
-    setButton(get("copy-secret"), actions.canCopyResult, "Add enough recovery sheets first.");
-    setButton(
-      get("decrypt"),
-      actions.canDecryptCiphertext && !state.isDecrypting,
-      actions.decryptDisabledReason,
-      state.isDecrypting ? "Unlocking..." : "Unlock backup",
-    );
-    get("decrypt-root").hidden = !actions.hasMultipleDocuments;
-    setButton(
-      get("decrypt-root"),
-      actions.canDecryptRootOnly && !state.isDecrypting,
-      actions.rootOnlyDisabledReason,
-      state.isDecrypting ? "Unlocking..." : "Recover original backup",
-    );
-    get("decrypt-result").hidden =
-      !state.decryptStatus.lines.length && !actions.canDownloadDecryptedBackup;
-    updateStatus(get("decrypt-status"), state.decryptStatus);
-    get("raw-download").hidden = !actions.canDownloadDecryptedBackup;
-    setButton(get("download-raw"), actions.canDownloadDecryptedBackup, "Unlock the backup first.");
-    get("files-output").hidden = !actions.hasOutput && !state.extractStatus.lines.length;
-    get("files-heading").hidden = !actions.hasOutput;
-    get("files-table").hidden = !actions.hasOutput;
-    setButton(get("clear-output"), actions.hasOutput);
-    setButton(get("download-zip"), actions.hasOutput);
-    updateStatus(get("extract-status"), state.extractStatus);
-    if (state.extractedFiles !== previous.extractedFiles) {
-      setText(get("output-summary"), selectOutputSummary(state));
-      table.replaceChildren(
-        ...state.extractedFiles.map((file, index) => {
-          const row = document.createElement("tr");
-          for (const text of [file.path, formatBytes(file.data.length)]) {
-            const cell = document.createElement("td");
-            cell.textContent = text;
-            row.append(cell);
-          }
-          const cell = document.createElement("td");
-          const download = document.createElement("button");
-          download.type = "button";
-          download.className = "secondary";
-          download.textContent = "Download";
-          download.onclick = () => downloadFile(index);
-          cell.append(download);
-          row.append(cell);
+    for (const [id, key] of [
+      ["payload-text", "payloadText"],
+      ["passphrase", "agePassphrase"],
+      ["version", "extensionTargetText"],
+      ["fingerprint", "expectedHeadDocHashText"],
+    ]) {
+      // Assigning the same value would move the caret.
+      if (get(id).value !== state[key]) get(id).value = state[key];
+    }
+    get("freshness").checked = state.freshnessUnknownAcknowledged;
+    const { rows, complete, secret } = selectProgress(state);
+    if (state.documents !== previous.documents || state.shardSets !== previous.shardSets) {
+      get("progress").replaceChildren(
+        ...rows.map(({ label, parts, note }) => {
+          const row = element("div", label, "row");
+          const squares = element("span");
+          squares.append(...parts.map((added) => element("i", "", added ? "on" : "")));
+          row.append(squares, element("small", note));
           return row;
         }),
       );
     }
-    previous = { ...state };
+    get("secret").textContent = secret;
+    if (state.frameStatus !== previous.frameStatus || state.shardStatus !== previous.shardStatus) {
+      showStatus("page-status", state.frameStatus, state.shardStatus);
+    }
+    // With all pages added, say what still keeps the button disabled.
+    const waiting = complete && !state.decryptStatus.lines.length && actions.decryptDisabledReason;
+    if (state.decryptStatus !== previous.decryptStatus || waiting !== previousWaiting) {
+      showStatus("decrypt-status", waiting ? { lines: [waiting] } : state.decryptStatus);
+      previousWaiting = waiting;
+    }
+    if (state.extractStatus !== previous.extractStatus) {
+      showStatus("zip-status", state.extractStatus);
+    }
+    get("decrypt").disabled = !actions.canDecryptCiphertext || state.isDecrypting;
+    // Only the button for the next thing to do is filled.
+    get("add").className = complete && !state.payloadText ? "" : "next";
+    get("decrypt").className = complete && !actions.hasOutput ? "next" : "";
+    get("files").hidden = !actions.hasOutput;
+    if (state.extractedFiles !== previous.extractedFiles) {
+      get("summary").textContent = selectOutputSummary(state);
+      root.querySelector("ul").replaceChildren(
+        ...state.extractedFiles.map((file, index) => {
+          const row = element("li");
+          const name = element("button", file.path);
+          name.onclick = () => downloadFile(index);
+          row.append(name, element("small", formatBytes(file.data.length)));
+          return row;
+        }),
+      );
+    }
+    previous = state;
   }
   function lock(locked) {
     get("offline-guard").hidden = !locked;
     get("workspace").hidden = locked;
   }
-  return {
-    get,
-    update,
-    lock,
-    dispose() {
-      backupEditor.dispose();
-      sheetEditor.dispose();
-    },
-  };
+  return { get, update, lock };
 }

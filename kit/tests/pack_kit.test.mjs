@@ -1,26 +1,39 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
-import { packKitHtml } from "../lib/pack_kit.mjs";
+import { kitScript, packKitHtml } from "../lib/pack_kit.mjs";
 import { unpackKitHtml } from "./unpack_kit_test_helpers.mjs";
 
-const original = '<!doctype html><p>Recovery kit</p><script>document.title="Test"</script>';
-const packed = await packKitHtml(original, "lean");
+const original =
+  '<!doctype html><html lang="en"><head><title>Kit</title></head><body><p>It\'s a \\ kit</p>\n' +
+  '<script>document.title="Test"</script></body></html>';
+const packed = await packKitHtml(original);
 
-test("packed HTML restores the exact app and releases its worker", async () => {
-  assert.equal(await unpackKitHtml(packed), original);
+test("a packed kit opens as a page that restores itself, and releases its worker", async () => {
+  const written = await unpackKitHtml(packed);
+  const [, script] = written.match(/^<!doctype html><html lang=en><script>([\s\S]*)<\/script>$/);
+  const document = { documentElement: {} };
+  vm.runInNewContext(script, { document });
+  assert.equal(
+    document.documentElement.innerHTML,
+    "<head><title>Kit</title></head><body><p>It's a \\ kit</p>\n",
+  );
+  assert.equal(document.title, "Test");
 });
 
-for (const variant of ["lean", "scanner"]) {
-  test(`${variant} packing is deterministic and preserves the complete app`, async () => {
-    const first = await packKitHtml(original, variant);
-    assert.equal(await packKitHtml(original, variant), first);
-    assert.equal(await unpackKitHtml(first), original);
-  });
-}
+test("the recovery worker runs the packed script without a page", () => {
+  const script = kitScript(original.replace('document.title="Test"', "globalThis.ran=true"));
+  const worker = {};
+  vm.runInNewContext(script, worker);
+  assert.equal(worker.ran, true);
+});
 
-test("packing rejects an unknown variant instead of choosing the wrong preset", async () => {
-  await assert.rejects(packKitHtml(original, "unknown"), /Unknown kit packing variant/);
+test("packing is deterministic", async () => {
+  assert.equal(await packKitHtml(original), packed);
+});
+
+test("packing rejects a page that does not end with its only script", async () => {
+  await assert.rejects(packKitHtml("<!doctype html><p>Kit</p>"), /end with its only script/);
 });
 
 for (const unavailable of [true, false]) {

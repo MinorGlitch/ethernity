@@ -1,0 +1,501 @@
+$ ethernity run rebuild --backup-folder old --passphrase tiny-test-passphrase --output-dir rebuilt --allow-stale-head --yes
+┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                ┃ Status   ┃ Summary                         ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup        │ ready    │ old                             │
+│ Unlock backup          │ ready    │ Passphrase                      │
+│ Backup version         │ ready    │ Latest loaded version accepted  │
+│ Save rebuilt backup to │ ready    │ rebuilt/backup-<id>             │
+│ Advanced               │ optional │ Loaded backup, QR from settings │
+└────────────────────────┴──────────┴─────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Rebuilt backup to create ┃ Detail                                          ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup          │ old                                             │
+│ Unlock                   │ Passphrase                                      │
+│ Backup version           │ Latest loaded version accepted                  │
+│ Verification source      │ Loaded backup                                   │
+│ Destination              │ rebuilt/backup-<id>                             │
+│ Existing backup files    │ Left unchanged                                  │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Needs consent if no shards are inherited        │
+└──────────────────────────┴─────────────────────────────────────────────────┘
+The loaded documents may omit a newer backup version.
+Backup rebuilt.
+┏━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Result           ┃ Value                                                            ┃
+┡━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Full fingerprint │ new-fingerprint................................................. │
+└──────────────────┴──────────────────────────────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Written files                                                     ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ rebuilt/backup-new-id........../qr_document.pdf                   │
+│ rebuilt/backup-new-id........../recovery_document.pdf             │
+│ rebuilt/backup-new-id........../shard-new-id..........-1-of-3.pdf │
+│ rebuilt/backup-new-id........../shard-new-id..........-2-of-3.pdf │
+│ rebuilt/backup-new-id........../shard-new-id..........-3-of-3.pdf │
+│ rebuilt/backup-new-id........../recovery_kit_index.pdf            │
+└───────────────────────────────────────────────────────────────────┘
+Print every new PDF at 100% (actual size).
+Test recovery from scans of the new backup and shards before retiring the old documents.
+Keep the shards with the matching backup version.
+The rebuilt backup uses the same passphrase. The signing key is preserved.
+Use Create backup when you need a new passphrase or signing key.
+--- errors
+--- exit 0
+$ ethernity run --quiet rebuild --backup-folder old --passphrase tiny-test-passphrase --output-dir rebuilt --allow-stale-head --yes
+The loaded documents may omit a newer backup version.
+Backup rebuilt.
+┏━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Result           ┃ Value                                                            ┃
+┡━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Full fingerprint │ new-fingerprint................................................. │
+└──────────────────┴──────────────────────────────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Written files                                                     ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ rebuilt/backup-new-id........../qr_document.pdf                   │
+│ rebuilt/backup-new-id........../recovery_document.pdf             │
+│ rebuilt/backup-new-id........../shard-new-id..........-1-of-3.pdf │
+│ rebuilt/backup-new-id........../shard-new-id..........-2-of-3.pdf │
+│ rebuilt/backup-new-id........../shard-new-id..........-3-of-3.pdf │
+│ rebuilt/backup-new-id........../recovery_kit_index.pdf            │
+└───────────────────────────────────────────────────────────────────┘
+Print every new PDF at 100% (actual size).
+Test recovery from scans of the new backup and shards before retiring the old documents.
+Keep the shards with the matching backup version.
+The rebuilt backup uses the same passphrase. The signing key is preserved.
+Use Create backup when you need a new passphrase or signing key.
+--- errors
+--- exit 0
+$ ethernity run rebuild --backup-folder old --passphrase tiny-test-passphrase --output-dir rebuilt --allow-stale-head --qr-chunk-size 384 --yes
+┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                ┃ Status  ┃ Summary                        ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup        │ ready   │ old                            │
+│ Unlock backup          │ ready   │ Passphrase                     │
+│ Backup version         │ ready   │ Latest loaded version accepted │
+│ Save rebuilt backup to │ ready   │ rebuilt/backup-<id>            │
+│ Advanced               │ warning │ Loaded backup, QR 384 bytes    │
+└────────────────────────┴─────────┴────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Rebuilt backup to create ┃ Detail                                          ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup          │ old                                             │
+│ Unlock                   │ Passphrase                                      │
+│ Backup version           │ Latest loaded version accepted                  │
+│ Verification source      │ Loaded backup                                   │
+│ Destination              │ rebuilt/backup-<id>                             │
+│ Existing backup files    │ Left unchanged                                  │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Needs consent if no shards are inherited        │
+│ QR density               │ 384 bytes                                       │
+└──────────────────────────┴─────────────────────────────────────────────────┘
+The loaded documents may omit a newer backup version.
+Custom QR density can change page count and make codes harder to scan.
+Backup rebuilt.
+┏━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Result           ┃ Value                                                            ┃
+┡━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Full fingerprint │ new-fingerprint................................................. │
+└──────────────────┴──────────────────────────────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Written files                                                     ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ rebuilt/backup-new-id........../qr_document.pdf                   │
+│ rebuilt/backup-new-id........../recovery_document.pdf             │
+│ rebuilt/backup-new-id........../shard-new-id..........-1-of-3.pdf │
+│ rebuilt/backup-new-id........../shard-new-id..........-2-of-3.pdf │
+│ rebuilt/backup-new-id........../shard-new-id..........-3-of-3.pdf │
+│ rebuilt/backup-new-id........../recovery_kit_index.pdf            │
+└───────────────────────────────────────────────────────────────────┘
+Print every new PDF at 100% (actual size).
+Test recovery from scans of the new backup and shards before retiring the old documents.
+Keep the shards with the matching backup version.
+The rebuilt backup uses the same passphrase. The signing key is preserved.
+Use Create backup when you need a new passphrase or signing key.
+--- errors
+--- exit 0
+$ ethernity run rebuild --scan old/qr_document.pdf --passphrase tiny-test-passphrase --output-dir rebuilt --allow-stale-head --allow-printed-passphrase --yes
+┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                ┃ Status   ┃ Summary                         ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup        │ ready    │ 1 scanned page                  │
+│ Unlock backup          │ ready    │ Passphrase                      │
+│ Backup version         │ ready    │ Latest loaded version accepted  │
+│ Save rebuilt backup to │ ready    │ rebuilt/backup-<id>             │
+│ Advanced               │ optional │ Loaded backup, QR from settings │
+└────────────────────────┴──────────┴─────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Rebuilt backup to create ┃ Detail                                          ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup          │ 1 scanned page                                  │
+│ Unlock                   │ Passphrase                                      │
+│ Backup version           │ Latest loaded version accepted                  │
+│ Verification source      │ Loaded backup                                   │
+│ Destination              │ rebuilt/backup-<id>                             │
+│ Existing backup files    │ Left unchanged                                  │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Approved if no shards are inherited             │
+└──────────────────────────┴─────────────────────────────────────────────────┘
+The loaded documents may omit a newer backup version.
+Backup rebuilt.
+┏━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Result           ┃ Value                                                            ┃
+┡━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Full fingerprint │ new-fingerprint................................................. │
+└──────────────────┴──────────────────────────────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Written files                                          ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ rebuilt/backup-new-id........../qr_document.pdf        │
+│ rebuilt/backup-new-id........../recovery_document.pdf  │
+│ rebuilt/backup-new-id........../recovery_kit_index.pdf │
+└────────────────────────────────────────────────────────┘
+Print every new PDF at 100% (actual size).
+Test recovery from scans of the new backup before retiring the old documents.
+The guide contains the passphrase. Store it separately from the backup.
+The rebuilt backup uses the same passphrase. The signing key is preserved.
+Use Create backup when you need a new passphrase or signing key.
+--- errors
+--- exit 0
+$ ethernity run rebuild --backup-folder old --passphrase tiny-test-passphrase --output-dir rebuilt --expected-head backup-fingerprint.............................................. --yes
+┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                ┃ Status   ┃ Summary                         ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup        │ ready    │ old                             │
+│ Unlock backup          │ ready    │ Passphrase                      │
+│ Backup version         │ ready    │ Latest fingerprint provided     │
+│ Save rebuilt backup to │ ready    │ rebuilt/backup-<id>             │
+│ Advanced               │ optional │ Loaded backup, QR from settings │
+└────────────────────────┴──────────┴─────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Rebuilt backup to create ┃ Detail                                          ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup          │ old                                             │
+│ Unlock                   │ Passphrase                                      │
+│ Backup version           │ Latest fingerprint provided                     │
+│ Verification source      │ Loaded backup                                   │
+│ Destination              │ rebuilt/backup-<id>                             │
+│ Existing backup files    │ Left unchanged                                  │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Needs consent if no shards are inherited        │
+└──────────────────────────┴─────────────────────────────────────────────────┘
+Backup rebuilt.
+┏━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Result           ┃ Value                                                            ┃
+┡━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Full fingerprint │ new-fingerprint................................................. │
+└──────────────────┴──────────────────────────────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Written files                                                     ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ rebuilt/backup-new-id........../qr_document.pdf                   │
+│ rebuilt/backup-new-id........../recovery_document.pdf             │
+│ rebuilt/backup-new-id........../shard-new-id..........-1-of-3.pdf │
+│ rebuilt/backup-new-id........../shard-new-id..........-2-of-3.pdf │
+│ rebuilt/backup-new-id........../shard-new-id..........-3-of-3.pdf │
+│ rebuilt/backup-new-id........../recovery_kit_index.pdf            │
+└───────────────────────────────────────────────────────────────────┘
+Print every new PDF at 100% (actual size).
+Test recovery from scans of the new backup and shards before retiring the old documents.
+Keep the shards with the matching backup version.
+The rebuilt backup uses the same passphrase. The signing key is preserved.
+Use Create backup when you need a new passphrase or signing key.
+--- errors
+--- exit 0
+$ ethernity run rebuild --scan pages --passphrase-file passphrase.txt --output-dir rebuilt --allow-stale-head --auth-text signature-text.txt --allow-printed-passphrase --yes
+┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                ┃ Status   ┃ Summary                                              ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup        │ ready    │ 1 scanned page                                       │
+│ Unlock backup          │ ready    │ Passphrase                                           │
+│ Backup version         │ ready    │ Latest loaded version accepted                       │
+│ Save rebuilt backup to │ ready    │ rebuilt/backup-<id>                                  │
+│ Advanced               │ optional │ Signature text: signature-text.txt, QR from settings │
+└────────────────────────┴──────────┴──────────────────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Rebuilt backup to create ┃ Detail                                          ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup          │ 1 scanned page                                  │
+│ Unlock                   │ Passphrase                                      │
+│ Backup version           │ Latest loaded version accepted                  │
+│ Verification source      │ Signature text: signature-text.txt              │
+│ Destination              │ rebuilt/backup-<id>                             │
+│ Existing backup files    │ Left unchanged                                  │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Approved if no shards are inherited             │
+└──────────────────────────┴─────────────────────────────────────────────────┘
+The loaded documents may omit a newer backup version.
+Backup rebuilt.
+┏━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Result           ┃ Value                                                            ┃
+┡━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Full fingerprint │ new-fingerprint................................................. │
+└──────────────────┴──────────────────────────────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Written files                                          ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ rebuilt/backup-new-id........../qr_document.pdf        │
+│ rebuilt/backup-new-id........../recovery_document.pdf  │
+│ rebuilt/backup-new-id........../recovery_kit_index.pdf │
+└────────────────────────────────────────────────────────┘
+Print every new PDF at 100% (actual size).
+Test recovery from scans of the new backup before retiring the old documents.
+The guide contains the passphrase. Store it separately from the backup.
+The rebuilt backup uses the same passphrase. The signing key is preserved.
+Use Create backup when you need a new passphrase or signing key.
+--- errors
+--- exit 0
+$ ethernity run rebuild --scan pages --passphrase-file passphrase.txt --output-dir rebuilt --allow-stale-head --auth-payloads-file signature-codes.txt --allow-printed-passphrase --yes
+┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                ┃ Status   ┃ Summary                                                  ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup        │ ready    │ 1 scanned page                                           │
+│ Unlock backup          │ ready    │ Passphrase                                               │
+│ Backup version         │ ready    │ Latest loaded version accepted                           │
+│ Save rebuilt backup to │ ready    │ rebuilt/backup-<id>                                      │
+│ Advanced               │ optional │ Signature payload: signature-codes.txt, QR from settings │
+└────────────────────────┴──────────┴──────────────────────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Rebuilt backup to create ┃ Detail                                          ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup          │ 1 scanned page                                  │
+│ Unlock                   │ Passphrase                                      │
+│ Backup version           │ Latest loaded version accepted                  │
+│ Verification source      │ Signature payload: signature-codes.txt          │
+│ Destination              │ rebuilt/backup-<id>                             │
+│ Existing backup files    │ Left unchanged                                  │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Approved if no shards are inherited             │
+└──────────────────────────┴─────────────────────────────────────────────────┘
+The loaded documents may omit a newer backup version.
+Backup rebuilt.
+┏━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Result           ┃ Value                                                            ┃
+┡━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Full fingerprint │ new-fingerprint................................................. │
+└──────────────────┴──────────────────────────────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Written files                                          ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ rebuilt/backup-new-id........../qr_document.pdf        │
+│ rebuilt/backup-new-id........../recovery_document.pdf  │
+│ rebuilt/backup-new-id........../recovery_kit_index.pdf │
+└────────────────────────────────────────────────────────┘
+Print every new PDF at 100% (actual size).
+Test recovery from scans of the new backup before retiring the old documents.
+The guide contains the passphrase. Store it separately from the backup.
+The rebuilt backup uses the same passphrase. The signing key is preserved.
+Use Create backup when you need a new passphrase or signing key.
+--- errors
+--- exit 0
+$ ethernity run rebuild --backup-folder old --passphrase tiny-test-passphrase --output-dir rebuilt --expected-head update-fingerprint.............................................. --yes
+┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                ┃ Status   ┃ Summary                         ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup        │ ready    │ old                             │
+│ Unlock backup          │ ready    │ Passphrase                      │
+│ Backup version         │ ready    │ Latest fingerprint provided     │
+│ Save rebuilt backup to │ ready    │ rebuilt/backup-<id>             │
+│ Advanced               │ optional │ Loaded backup, QR from settings │
+└────────────────────────┴──────────┴─────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Rebuilt backup to create ┃ Detail                                          ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup          │ old                                             │
+│ Unlock                   │ Passphrase                                      │
+│ Backup version           │ Latest fingerprint provided                     │
+│ Verification source      │ Loaded backup                                   │
+│ Destination              │ rebuilt/backup-<id>                             │
+│ Existing backup files    │ Left unchanged                                  │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Needs consent if no shards are inherited        │
+└──────────────────────────┴─────────────────────────────────────────────────┘
+--- errors
+Error: latest supplied rebuild head could not be trusted; no rebuilt backup was created
+--- exit 1
+$ ethernity run rebuild --backup-folder old --passphrase tiny-test-passphrase --output-dir rebuilt --scan old/qr_document.pdf --allow-stale-head --yes
+┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                ┃ Status   ┃ Summary                            ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup        │ missing  │ Choose a folder or scans, not both │
+│ Unlock backup          │ ready    │ Passphrase                         │
+│ Backup version         │ ready    │ Latest loaded version accepted     │
+│ Save rebuilt backup to │ ready    │ rebuilt/backup-<id>                │
+│ Advanced               │ optional │ Loaded backup, QR from settings    │
+└────────────────────────┴──────────┴────────────────────────────────────┘
+Choose a backup folder or scanned pages.
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Rebuilt backup to create ┃ Detail                                          ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup          │ Choose a folder or scans, not both              │
+│ Unlock                   │ Passphrase                                      │
+│ Backup version           │ Latest loaded version accepted                  │
+│ Verification source      │ Loaded backup                                   │
+│ Destination              │ rebuilt/backup-<id>                             │
+│ Existing backup files    │ Left unchanged                                  │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Needs consent if no shards are inherited        │
+└──────────────────────────┴─────────────────────────────────────────────────┘
+The loaded documents may omit a newer backup version.
+--- errors
+Error: Rebuild is not ready.
+--- exit 1
+$ ethernity run rebuild --scan pages --passphrase-file passphrase.txt --output-dir rebuilt --allow-stale-head --auth-text signature-text.txt --auth-payloads-file signature-codes.txt --yes
+┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                ┃ Status  ┃ Summary                                              ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup        │ ready   │ 1 scanned page                                       │
+│ Unlock backup          │ ready   │ Passphrase                                           │
+│ Backup version         │ ready   │ Latest loaded version accepted                       │
+│ Save rebuilt backup to │ ready   │ rebuilt/backup-<id>                                  │
+│ Advanced               │ blocked │ Signature text: signature-text.txt, QR from settings │
+└────────────────────────┴─────────┴──────────────────────────────────────────────────────┘
+Choose either signature text or a signature payload, not both.
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Rebuilt backup to create ┃ Detail                                          ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup          │ 1 scanned page                                  │
+│ Unlock                   │ Passphrase                                      │
+│ Backup version           │ Latest loaded version accepted                  │
+│ Verification source      │ Signature text: signature-text.txt              │
+│ Destination              │ rebuilt/backup-<id>                             │
+│ Existing backup files    │ Left unchanged                                  │
+│ Credentials              │ Same passphrase, new signing key only if sealed │
+│ New documents            │ Backup, recovery guide and any inherited shards │
+│ Passphrase in guide      │ Needs consent if no shards are inherited        │
+└──────────────────────────┴─────────────────────────────────────────────────┘
+The loaded documents may omit a newer backup version.
+--- errors
+Error: Rebuild is not ready.
+--- exit 1
+$ ethernity run rebuild --backup-folder old --passphrase tiny-test-passphrase --output-dir rebuilt --yes
+┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section                ┃ Status   ┃ Summary                                                 ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup        │ ready    │ old                                                     │
+│ Unlock backup          │ ready    │ Passphrase                                              │
+│ Backup version         │ missing  │ Confirm the loaded documents contain the latest version │
+│ Save rebuilt backup to │ ready    │ rebuilt/backup-<id>                                     │
+│ Advanced               │ optional │ Loaded backup, QR from settings                         │
+└────────────────────────┴──────────┴─────────────────────────────────────────────────────────┘
+Enter the expected latest fingerprint, or accept the newest loaded version.
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Rebuilt backup to create ┃ Detail                                                  ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Existing backup          │ old                                                     │
+│ Unlock                   │ Passphrase                                              │
+│ Backup version           │ Confirm the loaded documents contain the latest version │
+│ Verification source      │ Loaded backup                                           │
+│ Destination              │ rebuilt/backup-<id>                                     │
+│ Existing backup files    │ Left unchanged                                          │
+│ Credentials              │ Same passphrase, new signing key only if sealed         │
+│ New documents            │ Backup, recovery guide and any inherited shards         │
+│ Passphrase in guide      │ Needs consent if no shards are inherited                │
+└──────────────────────────┴─────────────────────────────────────────────────────────┘
+--- errors
+Error: Rebuild is not ready.
+--- exit 1
+$ ethernity run print-kit --output kit.pdf --yes
+┏━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section     ┃ Status   ┃ Summary                  ┃
+┡━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Save PDF as │ ready    │ kit.pdf (current folder) │
+│ Print setup │ ready    │ A4, Sentinel             │
+│ Kit type    │ ready    │ Paste text               │
+│ QR sizing   │ optional │ Automatic (recommended)  │
+└─────────────┴──────────┴──────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Offline recovery kit to create ┃ Detail                   ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ PDF file                       │ kit.pdf (current folder) │
+│ Kit type                       │ Paste text               │
+│ QR sizing                      │ Automatic (recommended)  │
+└────────────────────────────────┴──────────────────────────┘
+Offline recovery kit created with N QR codes from SIZE bytes.
+┏━━━━━━━━━━━━━━━┓
+┃ Written files ┃
+┡━━━━━━━━━━━━━━━┩
+│ kit.pdf       │
+└───────────────┘
+Print the PDF at 100% (actual size).
+Keep the latest backup fingerprint separately to check for missing updates.
+--- errors
+--- exit 0
+$ ethernity run print-kit --output kit.pdf --variant scanner --yes
+┏━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section     ┃ Status   ┃ Summary                    ┃
+┡━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Save PDF as │ ready    │ kit.pdf (current folder)   │
+│ Print setup │ ready    │ A4, Sentinel               │
+│ Kit type    │ ready    │ Paste text + scan QR codes │
+│ QR sizing   │ optional │ Automatic (recommended)    │
+└─────────────┴──────────┴────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Offline recovery kit to create ┃ Detail                     ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ PDF file                       │ kit.pdf (current folder)   │
+│ Kit type                       │ Paste text + scan QR codes │
+│ QR sizing                      │ Automatic (recommended)    │
+└────────────────────────────────┴────────────────────────────┘
+Offline recovery kit created with N QR codes from SIZE bytes.
+┏━━━━━━━━━━━━━━━┓
+┃ Written files ┃
+┡━━━━━━━━━━━━━━━┩
+│ kit.pdf       │
+└───────────────┘
+Print the PDF at 100% (actual size).
+Keep the latest backup fingerprint separately to check for missing updates.
+--- errors
+--- exit 0
+$ ethernity run --quiet print-kit --output kit.pdf --yes
+Offline recovery kit created with N QR codes from SIZE bytes.
+┏━━━━━━━━━━━━━━━┓
+┃ Written files ┃
+┡━━━━━━━━━━━━━━━┩
+│ kit.pdf       │
+└───────────────┘
+Print the PDF at 100% (actual size).
+Keep the latest backup fingerprint separately to check for missing updates.
+--- errors
+--- exit 0
+$ ethernity run print-kit --output kit.pdf --save-html --qr-chunk-size 1024 --yes
+┏━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Section     ┃ Status  ┃ Summary                  ┃
+┡━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Save PDF as │ ready   │ kit.pdf (current folder) │
+│ Print setup │ ready   │ A4, Sentinel             │
+│ Kit type    │ ready   │ Paste text               │
+│ QR sizing   │ warning │ 1024 bytes per code      │
+└─────────────┴─────────┴──────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Offline recovery kit to create ┃ Detail                   ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ PDF file                       │ kit.pdf (current folder) │
+│ HTML file                      │ kit.html                 │
+│ Kit type                       │ Paste text               │
+│ QR sizing                      │ 1024 bytes per code      │
+└────────────────────────────────┴──────────────────────────┘
+Custom sizing can change page count and make codes harder to scan.
+Offline recovery kit created with N QR codes from SIZE bytes.
+┏━━━━━━━━━━━━━━━┓
+┃ Written files ┃
+┡━━━━━━━━━━━━━━━┩
+│ kit.pdf       │
+│ kit.html      │
+└───────────────┘
+Print the PDF at 100% (actual size).
+Keep the HTML file too. It opens in a browser without scanning the pages.
+Keep the latest backup fingerprint separately to check for missing updates.
+--- errors
+--- exit 0

@@ -1,0 +1,475 @@
+"""The first setup: every way through it, what each one saves, and what waits until it is over."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from threading import Event
+
+import pytest
+
+from ethernity.app.desk import app as desk_app
+from ethernity.app.desk.app import DeskApp
+from ethernity.app.desk.home import Home
+from ethernity.app.desk.preferences import SavedSettings, SettingsTaskState
+from ethernity.app.desk.printing.page_plan import count_example_backup
+from ethernity.app.desk.update_check import UpdateCheck
+from ethernity.config import first_run_onboarding_marker_path, mark_first_run_onboarding_complete
+from ethernity.config.editing import service
+from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.jobs.backup.request import BackupRequest
+from tests.support.desk import Desk, open_desk, quick_clock
+from tests.support.samples import SMALLEST_WINDOW, USUAL_WINDOW
+from tests.support.screens import DESIGN, PAGES, PAPER, SHEETS, NewComputer, made_up_pages, see
+from tests.support.waiting import wait_for_the_test
+
+HOME = "or open a backup you have"
+QUESTION = "Look for new versions once a day?"
+ALL = {"page_size", "render_style", "sharding"}
+USUAL = {
+    "page_size": "A4",
+    "render_style": "sentinel",
+    "backup_shard_count": None,
+    "backup_shard_threshold": None,
+}
+
+
+@pytest.fixture
+def computer() -> NewComputer:
+    return NewComputer()
+
+
+@pytest.fixture
+def updates(tmp_path: Path) -> UpdateCheck:
+    def github() -> bytes:
+        return json.dumps({"tag_name": "v1.2.0", "body": ""}).encode()
+
+    return UpdateCheck(tmp_path / "state" / "updates.json", installed="1.2.0", ask=github)
+
+
+async def saved(opened: Desk) -> None:
+    """Wait until the answers are in the file."""
+    await opened.until(lambda: not opened.tasks.settings.save_pending, "the save")
+
+
+async def on_home(opened: Desk) -> None:
+    await see(opened, HOME)
+
+
+# Every way through
+
+
+async def test_three_times_enter_is_a_whole_setup(computer: NewComputer) -> None:
+    async with computer.start(SMALLEST_WINDOW) as opened:
+        await see(
+            opened,
+            PAPER,
+            "1 of 3",
+            "Use A4",
+            "Skip setup",
+            "Restore a backup I have",
+            "Codes that get shrunk may not scan.",
+        )
+        await opened.press("enter")
+        await see(opened, DESIGN, "2 of 3", "Use Sentinel", "Skip the rest")
+        await opened.press("enter")
+        await see(
+            opened,
+            SHEETS,
+            "3 of 3",
+            "Finish",
+            "any 2 of 3 shards open it.",
+            "Keep them in different places.",
+        )
+        # Skip and restore are no longer available on the final question.
+        await opened.press("s", "r")
+        assert opened.sees(SHEETS)
+        # Nothing is saved before the end.
+        assert not computer.settings_file.exists()
+        assert computer.answered is None
+        await opened.press("enter")
+        await on_home(opened)
+        await saved(opened)
+    assert computer.values == USUAL
+    assert computer.answered == ALL
+
+
+async def test_esc_goes_back_and_keeps_the_answers(computer: NewComputer) -> None:
+    async with computer.start() as opened:
+        await see(opened, PAPER)
+        # There is nothing to go back to yet.
+        assert not opened.sees("esc back")
+        await opened.press("escape", "down", "down", "enter")
+        await see(opened, DESIGN, "esc back", *(_count_row(design, "A5") for design in PAGES["A5"]))
+        await opened.press("down", "enter")
+        await see(opened, SHEETS)
+        await opened.press("escape")
+        await see(opened, DESIGN, "Use Archive")
+        await opened.press("escape")
+        await see(opened, PAPER, "Use A5")
+        await opened.press("up")
+        await see(opened, "Use Letter")
+        await opened.press("enter")
+        await see(
+            opened,
+            DESIGN,
+            "Use Archive",
+            *(_count_row(design, "LETTER") for design in PAGES["LETTER"]),
+        )
+        await opened.press("enter", "enter")
+        await on_home(opened)
+        await saved(opened)
+    assert computer.values == {**USUAL, "page_size": "LETTER", "render_style": "archive"}
+
+
+async def test_skipping_the_setup_keeps_every_usual_setting(computer: NewComputer) -> None:
+    async with computer.start() as opened:
+        await see(opened, PAPER)
+        # Only looked at. Skipping doesn't take it.
+        await opened.press("down")
+        await see(opened, "Use Letter")
+        await opened.click("Skip setup")
+        await on_home(opened)
+        await saved(opened)
+    assert computer.values == USUAL
+    assert computer.answered == set()
+    async with computer.start() as opened:
+        await on_home(opened)
+        assert not opened.sees(PAPER)
+
+
+async def test_skipping_the_rest_keeps_the_paper(computer: NewComputer) -> None:
+    async with computer.start() as opened:
+        await see(opened, PAPER)
+        await opened.press("down", "down", "enter")
+        await see(opened, DESIGN)
+        await opened.press("down")
+        await see(opened, "Use Archive")
+        await opened.press("s")
+        await on_home(opened)
+        await saved(opened)
+    assert computer.values == {**USUAL, "page_size": "A5"}
+    assert computer.answered == {"page_size"}
+
+
+async def test_restore_opens_restore_and_the_setup_comes_back(computer: NewComputer) -> None:
+    async with computer.start() as opened:
+        await see(opened, PAPER)
+        await opened.press("down")
+        await opened.click("Restore a backup I have")
+        await opened.until(lambda: opened.open_task == "restore", "Restore")
+        await opened.press("escape")
+        await on_home(opened)
+    assert not computer.settings_file.exists()
+    assert computer.answered is None
+    async with computer.start() as opened:
+        await see(opened, PAPER, "Use A4")
+
+
+async def test_quitting_halfway_saves_nothing_and_the_setup_comes_back(
+    computer: NewComputer,
+) -> None:
+    async with computer.start() as opened:
+        await see(opened, PAPER)
+        await opened.press("down", "enter")
+        await see(opened, DESIGN)
+        await opened.press("ctrl+c")
+        await opened.until(lambda: opened.closed, "the desk to close")
+    assert not computer.settings_file.exists()
+    assert computer.answered is None
+    async with computer.start() as opened:
+        await see(opened, PAPER, "Use A4")
+
+
+async def test_no_other_key_leaves_the_first_question(computer: NewComputer) -> None:
+    async with computer.start() as opened:
+        await see(opened, PAPER)
+        # Neither the help nor a step back, which Home and the other questions have.
+        await opened.press("question_mark", "escape")
+        assert opened.sees(PAPER, "1 of 3")
+        await opened.press("ctrl+p")
+        await see(opened, "Close Ethernity")
+        await opened.press("escape")
+        await opened.until(lambda: not opened.sees("Close Ethernity"), "the end of the commands")
+        assert opened.sees(PAPER, "1 of 3")
+        # The keys still are for the answers.
+        await opened.press("down")
+        await see(opened, "Use Letter")
+    assert not computer.settings_file.exists()
+    assert computer.answered is None
+
+
+async def test_the_mouse_does_all_of_it(computer: NewComputer) -> None:
+    async with computer.start() as opened:
+        await see(opened, PAPER)
+        await opened.click("A5")
+        # A click on an answer looks at it. The button takes it.
+        await see(opened, PAPER, "Use A5")
+        await opened.click("Use A5")
+        await see(opened, DESIGN)
+        await opened.click("Maritime")
+        await see(opened, "Use Maritime")
+        await opened.click("Use Maritime")
+        await see(opened, SHEETS)
+        await opened.click("5 shards")
+        await see(opened, "any 3 of 5")
+        # The button took no keys away from the answers.
+        await opened.press("up")
+        await see(opened, "any 2 of 3")
+        await opened.press("down")
+        await see(opened, "any 3 of 5")
+        await opened.click("Finish")
+        await on_home(opened)
+        backup = opened.tasks.backup
+        assert (backup.paper_size, backup.design) == ("A5", "maritime")
+        assert (backup.shard_threshold, backup.shard_count) == (3, 5)
+        await saved(opened)
+    assert computer.answered == ALL
+    assert computer.values == {
+        "page_size": "A5",
+        "render_style": "maritime",
+        "backup_shard_count": 5,
+        "backup_shard_threshold": 3,
+    }
+
+
+async def test_keys_that_come_too_fast_still_answer_the_question_they_are_for(
+    computer: NewComputer,
+) -> None:
+    async with computer.start() as opened:
+        await see(opened, PAPER)
+        await opened.press_at_once("down", "enter")
+        await see(opened, DESIGN)
+        await opened.press_at_once("down", "enter", "down", "enter")
+        await on_home(opened)
+        await saved(opened)
+    assert computer.values == {
+        "page_size": "LETTER",
+        "render_style": "archive",
+        "backup_shard_count": 5,
+        "backup_shard_threshold": 3,
+    }
+
+
+# The page counts
+
+
+def _count_row(design: str, paper: str) -> str:
+    return f"{PAGES[paper][design]:>2} pages"
+
+
+async def test_nobody_waits_for_the_counts_and_late_ones_of_another_paper_never_show(
+    computer: NewComputer,
+) -> None:
+    started, go_on, counted = Event(), Event(), Event()
+
+    def count(backup: BackupRequest) -> int | None:
+        pages = made_up_pages(backup)
+        if backup.paper_size == "A4":
+            started.set()
+            wait_for_the_test(go_on, "counting")
+            counted.set()
+        return pages
+
+    async with computer.start(count_pages=count) as opened:
+        try:
+            await see(opened, PAPER)
+            await opened.press("enter")
+            await see(opened, DESIGN, "Sentinel", "Maritime")
+            await opened.until(started.is_set, "the A4 count to start")
+            assert not re.search(r"\d pages", opened.text)
+            await opened.press("escape", "down", "enter")
+            await see(opened, *(_count_row(design, "LETTER") for design in PAGES["LETTER"]))
+        finally:
+            go_on.set()
+        await opened.until(counted.is_set, "the delayed A4 count")
+        await opened.app.workers.wait_for_complete()
+        assert not any(opened.sees(_count_row(design, "A4")) for design in PAGES["A4"])
+
+
+async def test_real_counting_writes_no_settings(computer: NewComputer) -> None:
+    async with computer.start(count_pages=count_example_backup) as opened:
+        await see(opened, PAPER)
+        await opened.press("enter")
+        await opened.until(lambda: re.search(r"\d pages", opened.text) is not None, "a count")
+        await opened.press("escape")
+        await see(opened, PAPER)
+        await opened.press("q")
+        await opened.until(lambda: opened.closed, "the way out")
+    assert not computer.settings_file.parent.exists()
+
+
+async def test_a_design_that_cannot_be_counted_has_no_number(computer: NewComputer) -> None:
+    def count(backup: BackupRequest) -> int | None:
+        return None if backup.design == "archive" else made_up_pages(backup)
+
+    async with computer.start(count_pages=count) as opened:
+        await see(opened, PAPER)
+        await opened.press("enter")
+        await see(opened, _count_row("maritime", "A4"))
+        (row,) = (line for line in opened.text.splitlines() if "Archive" in line)
+        assert "pages" not in row
+
+
+# Saving
+
+
+async def test_a_failed_save_is_told_on_home_and_the_setup_comes_back(
+    computer: NewComputer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as full:
+        full.setattr(service, "write_text_atomic", fail)
+        async with computer.start() as opened:
+            await see(opened, PAPER)
+            await opened.press("down", "down", "enter", "enter", "enter")
+            await see(opened, "Recovery kit", "The settings could not be saved: No space")
+            # The answers hold until the app closes.
+            assert opened.tasks.backup.paper_size == "A5"
+    assert computer.values == USUAL
+    assert computer.answered is None
+    async with computer.start() as opened:
+        await see(opened, PAPER, "Use A4")
+
+
+async def test_a_change_during_the_save_keeps_the_answers(
+    computer: NewComputer, updates: UpdateCheck, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The question about new versions can be answered before the setup is saved."""
+
+    go_on, held = Event(), []
+    save = desk_app.save_settings
+
+    def slow(settings: SettingsTaskState) -> SavedSettings:
+        held.append(settings)
+        wait_for_the_test(go_on, "saving")
+        return save(settings)
+
+    monkeypatch.setattr(desk_app, "save_settings", slow)
+    async with computer.start(updates=updates) as opened:
+        await see(opened, PAPER)
+        await opened.until(lambda: opened.app._update_step == "question", "the pending question")
+        assert not opened.sees(QUESTION)
+        await opened.press("down", "enter")
+        await see(opened, DESIGN)
+        try:
+            await opened.press("s")
+            await see(opened, QUESTION)
+            await opened.until(lambda: bool(held), "the first save")
+            assert computer.answered is None
+            await opened.press("enter")
+            await see(opened, "Ethernity looks once a day.")
+        finally:
+            go_on.set()
+        await saved(opened)
+        assert opened.tasks.settings.setting_value("check_for_updates") is True
+    assert computer.values == {**USUAL, "page_size": "LETTER"}
+    assert computer.answered == {"page_size"}
+
+
+# The question about new versions waits for the end
+
+
+@pytest.mark.parametrize("keys", [("enter", "enter", "enter"), ("s",)])
+async def test_the_question_about_new_versions_comes_after_the_setup(
+    computer: NewComputer, updates: UpdateCheck, keys: tuple[str, ...]
+) -> None:
+    async with computer.start(updates=updates) as opened:
+        await see(opened, PAPER)
+        await opened.until(lambda: opened.app._update_step == "question", "the pending question")
+        assert not opened.sees(QUESTION)
+        await opened.press(*keys)
+        await see(opened, "Recovery kit", QUESTION)
+        await saved(opened)
+    assert computer.answered is not None
+
+
+async def test_after_restore_the_question_waits_for_home(
+    computer: NewComputer, updates: UpdateCheck
+) -> None:
+    async with computer.start(updates=updates) as opened:
+        await see(opened, PAPER)
+        await opened.until(lambda: opened.app._update_step == "question", "the pending question")
+        await opened.press("r")
+        await opened.until(lambda: opened.open_task == "restore", "Restore")
+        assert not opened.sees(QUESTION)
+        await opened.press("escape")
+        await see(opened, "Recovery kit", QUESTION)
+
+
+# Who gets it
+
+
+async def test_without_the_argument_nobody_gets_it(computer: NewComputer) -> None:
+    async with computer.start(setup=False) as opened:
+        await on_home(opened)
+        assert not opened.sees(PAPER)
+        assert isinstance(opened.app.screen, Home)
+
+
+async def test_a_user_who_finished_it_or_changed_a_setting_starts_on_home(
+    computer: NewComputer,
+) -> None:
+    mark_first_run_onboarding_complete()
+    async with computer.start() as opened:
+        await on_home(opened)
+    first_run_onboarding_marker_path().unlink()
+    built_in = DEFAULT_CONFIG_PATH.read_text(encoding="utf-8")
+    computer.settings_file.write_text(built_in.replace('"A4"', '"A5"'), encoding="utf-8")
+    async with computer.start() as opened:
+        await on_home(opened)
+
+
+async def test_a_file_that_cannot_be_read_leads_to_home_with_its_notice(
+    computer: NewComputer,
+) -> None:
+    computer.settings_file.parent.mkdir(parents=True)
+    computer.settings_file.write_text("this is = = no settings file", encoding="utf-8")
+    async with computer.start() as opened:
+        await see(opened, "Recovery kit", "Your settings file can't be used.")
+        assert not opened.sees(PAPER)
+
+
+async def test_another_settings_file_gets_no_setup(computer: NewComputer, tmp_path: Path) -> None:
+    """Its answers would go to a file that the app was not opened with."""
+
+    other = tmp_path / "other.toml"
+    other.write_bytes(DEFAULT_CONFIG_PATH.read_bytes())
+    app = DeskApp(settings_file=other, clock=quick_clock(), setup=True)
+    async with open_desk(app) as opened:
+        await on_home(opened)
+
+
+# The window
+
+
+async def test_a_small_window_covers_it_and_the_same_question_comes_back(
+    computer: NewComputer,
+) -> None:
+    async with computer.start() as opened:
+        await see(opened, PAPER)
+        await opened.press("down", "enter")
+        await see(opened, DESIGN)
+        await opened.press("down")
+        await see(opened, "Use Archive")
+        await opened.resize(100, 30)
+        assert not opened.sees(DESIGN)
+        await opened.press("enter", "s", "down")
+        await opened.resize(*SMALLEST_WINDOW)
+        await see(opened, DESIGN, "Use Archive")
+        await opened.press("down")
+        await see(opened, "Use Forge")
+
+
+async def test_it_can_start_in_a_window_that_is_too_small(computer: NewComputer) -> None:
+    async with computer.start((100, 30)) as opened:
+        await see(opened, "Make the window larger")
+        await opened.resize(*USUAL_WINDOW)
+        await see(opened, PAPER)
+        await opened.press("s")
+        await on_home(opened)
+        await saved(opened)
+    assert computer.answered == set()

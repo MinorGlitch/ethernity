@@ -1,0 +1,54 @@
+/* Restore, on an opened backup. */
+
+RestorePanel .files {
+    .size {
+        color: $foreground;
+        text-style: bold;
+    }
+    FileTree {
+        height: 1fr;
+    }
+    .below {
+        width: 100%;
+        height: auto;
+        padding: 1 2 0 2;
+        color: $warning;
+    }
+    /* What stands above the files: the folder around the lit one, or the field to find one. */
+    ContentSwitcher {
+        height: auto;
+    }
+    #around,
+    #find {
+        width: 1fr;
+        height: 1;
+        margin: 0 2 1 2;
+    }
+    #around {
+        color: $muted;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
+    #find {
+        background: $raised;
+
+        .slash {
+            padding: 0 1;
+            color: $accent;
+            text-style: bold;
+        }
+        Input,
+        Input:focus {
+            width: 1fr;
+            height: 1;
+            padding: 0;
+            border: none;
+            background: $raised;
+            background-tint: transparent 0%;
+        }
+        Words {
+            padding: 0 1;
+            color: $muted;
+        }
+    }
+}

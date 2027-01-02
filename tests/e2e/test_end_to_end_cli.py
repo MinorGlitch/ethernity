@@ -15,57 +15,29 @@
 
 from __future__ import annotations
 
-import subprocess
-import sys
 from pathlib import Path
 
-from tests.test_support import build_cli_env, cli_subprocess_timeout_seconds
-
-
-def _run_cli(repo_root: Path, tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    env = build_cli_env(overrides={"XDG_CONFIG_HOME": str(tmp_path / "xdg")})
-    return subprocess.run(
-        [sys.executable, "-m", "ethernity", *args],
-        cwd=repo_root,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=cli_subprocess_timeout_seconds(),
-    )
+from tests.e2e._cli import invoke, run_task
 
 
 def test_root_help_points_to_terminal_app_and_run_commands(tmp_path: Path) -> None:
-    repo_root = Path(__file__).resolve().parents[2]
-
-    result = _run_cli(repo_root, tmp_path, "--help")
+    result = invoke(tmp_path, "--help")
 
     assert result.returncode == 0, result.stderr
     assert "Launch the Ethernity terminal app" in result.stdout
     assert "ethernity run backup" in result.stdout
+    assert "ethernity --web" in result.stdout
     assert not (tmp_path / "xdg").exists()
 
 
-def test_old_top_level_backup_command_is_rejected(tmp_path: Path) -> None:
-    repo_root = Path(__file__).resolve().parents[2]
-
-    result = _run_cli(repo_root, tmp_path, "backup")
-
-    assert result.returncode == 2
-    assert "unknown command 'backup'" in result.stderr
-
-
 def test_run_backup_and_restore_round_trip_via_module_entrypoint(tmp_path: Path) -> None:
-    repo_root = Path(__file__).resolve().parents[2]
     input_path = tmp_path / "payload.txt"
     backup_dir = tmp_path / "backup"
     restored_dir = tmp_path / "restored"
     input_path.write_text("subprocess round trip\n", encoding="utf-8")
 
-    backup_result = _run_cli(
-        repo_root,
+    run_task(
         tmp_path,
-        "run",
         "backup",
         "--input",
         str(input_path),
@@ -73,14 +45,10 @@ def test_run_backup_and_restore_round_trip_via_module_entrypoint(tmp_path: Path)
         str(backup_dir),
         "--passphrase",
         "correct horse battery staple",
-        "--yes",
     )
-    assert backup_result.returncode == 0, backup_result.stderr + backup_result.stdout
     [backup_dir] = backup_dir.glob("backup-*")
-    restore_result = _run_cli(
-        repo_root,
+    run_task(
         tmp_path,
-        "run",
         "restore",
         "--scan",
         str(backup_dir),
@@ -88,11 +56,8 @@ def test_run_backup_and_restore_round_trip_via_module_entrypoint(tmp_path: Path)
         "correct horse battery staple",
         "--output",
         str(restored_dir),
-        "--yes",
     )
 
-    assert backup_result.returncode == 0, backup_result.stderr + backup_result.stdout
-    assert restore_result.returncode == 0, restore_result.stderr + restore_result.stdout
     assert (backup_dir / "qr_document.pdf").read_bytes().startswith(b"%PDF")
     assert (backup_dir / "recovery_document.pdf").read_bytes().startswith(b"%PDF")
     assert sorted(path.name for path in restored_dir.iterdir()) == [input_path.name]

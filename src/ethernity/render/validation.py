@@ -18,8 +18,8 @@
 from __future__ import annotations
 
 from collections import Counter
+from functools import partial
 
-from ethernity.encoding.framing import encode_frame
 from ethernity.render.checks import (
     validate_fallback_summary,
     validate_fallback_text_in_pdf,
@@ -28,7 +28,7 @@ from ethernity.render.checks import (
     validate_rendered_document_summary,
     validate_text_in_pdf,
 )
-from ethernity.render.doc_types import DOC_TYPE_KIT
+from ethernity.render.doc_types import DOC_TYPE_KIT, DOC_TYPE_KIT_INDEX
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.pdf_appearance import validate_pdf_appearance
 from ethernity.render.pdf_content import validate_painted_content
@@ -101,6 +101,11 @@ def validate_rendered_pdf_document(
         layout_report=result.layout_report,
         render_qr=inputs.render_qr,
         document_label=document_label,
+        on_page=(
+            None
+            if inputs.on_checked_page is None
+            else partial(inputs.on_checked_page, inputs.doc_type)
+        ),
     )
     _validate_emitted_qr_payloads(inputs, document_summary, decoded, document_label)
     if inputs.recovery_meta is not None:
@@ -112,6 +117,7 @@ def validate_rendered_pdf_document(
             document_label=document_label,
             reader=reader,
             expected_text=expected_text,
+            whole_words=inputs.doc_type == DOC_TYPE_KIT_INDEX,
             details_key="missing_component_ids",
             missing_message=f"{document_label} is missing expected inventory rows",
         )
@@ -142,11 +148,9 @@ def expected_physical_qr_payloads(
 ) -> tuple[bytes, ...]:
     """Resolve the exact payload bytes for each recorded physical QR placement."""
 
-    payloads = inputs.qr_payloads
-    if payloads is None:
-        payloads = tuple(encode_frame(frame) for frame in inputs.frames)
     encoded = tuple(
-        payload.encode("utf-8") if isinstance(payload, str) else payload for payload in payloads
+        payload.encode("utf-8") if isinstance(payload, str) else payload
+        for payload in inputs.encoded_payloads()
     )
     return tuple(encoded[index] for index in document_summary.physical_qr_payload_indexes)
 

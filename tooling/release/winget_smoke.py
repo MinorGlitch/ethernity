@@ -11,17 +11,16 @@ import tempfile
 import threading
 from pathlib import Path
 
-from tooling.release import smoke
+from tooling.release import smoke, winget
 from tooling.release.install_smoke import fixture, run
-from tooling.release.installers import winget_manifest
 
 
-def uninstall(manifest: Path) -> None:
+def uninstall(manifests: Path) -> None:
     run(
         "winget",
         "uninstall",
         "--manifest",
-        str(manifest),
+        str(manifests),
         "--scope",
         "user",
         "--purge",
@@ -51,17 +50,20 @@ def main() -> None:
         alias = Path(os.environ["LOCALAPPDATA"]) / "Microsoft/WinGet/Links/ethernity.exe"
         if alias.exists() or alias.is_symlink():
             raise AssertionError("WinGet test requires a clean runner without Ethernity")
-        manifest = directory / "MinorGlitch.Ethernity.yaml"
+        # WinGet reads every file in this folder, so the archives are not in it.
+        manifests = directory / "manifests"
+        manifests.mkdir()
         try:
             for action, path, version in (("install", old, "v0.0.1"), ("upgrade", archive, tag)):
                 url = f"http://127.0.0.1:{server.server_port}/{path.name}"
-                manifest.write_text(winget_manifest(path, version, url), encoding="utf-8")
-                run("winget", "validate", "--manifest", str(manifest))
+                for name, text in winget.manifests(path, version, url).items():
+                    (manifests / name).write_text(text, encoding="utf-8")
+                run("winget", "validate", "--manifest", str(manifests))
                 run(
                     "winget",
                     action,
                     "--manifest",
-                    str(manifest),
+                    str(manifests),
                     "--scope",
                     "user",
                     "--accept-package-agreements",
@@ -71,7 +73,7 @@ def main() -> None:
                 assert run(str(alias), "--version") == f"ethernity {version.removeprefix('v')}"
             assert not (alias.resolve().parent / "obsolete.txt").exists()
             smoke.smoke(str(alias))
-            uninstall(manifest)
+            uninstall(manifests)
             assert not alias.exists() and not alias.is_symlink()
             print("WinGet: install, upgrade, command alias and uninstall passed")
         finally:
@@ -80,7 +82,7 @@ def main() -> None:
             thread.join()
             if alias.exists() or alias.is_symlink():
                 try:
-                    uninstall(manifest)
+                    uninstall(manifests)
                 except (AssertionError, subprocess.SubprocessError) as error:
                     print(f"WinGet cleanup failed after the test failure: {error}")
 

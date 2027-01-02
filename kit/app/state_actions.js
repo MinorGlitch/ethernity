@@ -27,15 +27,8 @@ export function setLineStatus(state, key, line, type = "") {
   setStatus(state, key, [line], type);
 }
 
-export function setErrorStatus(
-  state,
-  key,
-  error,
-  message = error instanceof Error ? error.message : String(error),
-) {
+export function setErrorStatus(state, key, error, message) {
   setLineStatus(state, key, message, "error");
-  const detail = error instanceof Error ? error.message : String(error);
-  if (detail !== message) state[key].details = [detail];
   if (error instanceof RecoveryError) {
     state[key].code = error.code;
     state[key].stage = error.stage;
@@ -44,7 +37,6 @@ export function setErrorStatus(
 
 export function clearRecoveryResult(state) {
   state.extractedFiles = [];
-  state.decryptedBackup = null;
   setStatus(state, "extractStatus", []);
   setStatus(state, "decryptStatus", []);
 }

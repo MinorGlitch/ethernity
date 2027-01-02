@@ -1,0 +1,59 @@
+/* Comparing a fingerprint. The field begins one cell before the words around it. */
+
+FingerprintDialog {
+    .box {
+        padding: 1 2;
+    }
+    .ask,
+    .reason,
+    TypedGroups,
+    .outcome,
+    .advice {
+        width: 100%;
+        margin: 0 1;
+    }
+    .reason {
+        color: $muted;
+        margin: 0 1 1 1;
+    }
+    FingerprintInput {
+        height: 3;
+        padding: 1 2;
+    }
+    TypedGroups {
+        height: 3;
+        margin: 1 1 0 1;
+
+        & > .typed-groups--match {
+            color: $success;
+            text-style: bold;
+        }
+        & > .typed-groups--differs {
+            color: $error;
+            text-style: bold;
+        }
+        & > .typed-groups--open {
+            color: $foreground;
+        }
+    }
+    .outcome {
+        height: 1;
+        margin: 1 1 0 1;
+        color: $muted;
+    }
+    .advice {
+        height: 2;
+        color: $muted;
+    }
+    &.-wrong .outcome {
+        color: $error;
+        text-style: bold;
+    }
+    &.-match .outcome {
+        color: $success;
+        text-style: bold;
+    }
+    Footer {
+        margin: 1 1 0 1;
+    }
+}

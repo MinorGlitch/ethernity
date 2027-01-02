@@ -22,7 +22,7 @@ rm -f "${KIT_RESOURCE_DIR}"/recovery_kit*.bundle.html
 (
   cd kit
   npm ci
-  ETHERNITY_KIT_COMPRESSION=gzip ETHERNITY_KIT_VARIANTS=both node build_kit.mjs
+  ETHERNITY_KIT_VARIANTS=both node build_kit.mjs
 )
 
 uv sync --extra build --locked

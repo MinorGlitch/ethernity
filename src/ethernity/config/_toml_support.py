@@ -57,8 +57,15 @@ def upsert_table_key(text: str, *, table: str, key: str, value: str) -> str:
     if table_index is None:
         _append_table_assignment(lines, table=table, key=key, value=value)
     elif not _replace_assignment(lines, key=key, value=value, start=table_index + 1, end=table_end):
+        # What stands between two tables mostly belongs to the second one.
+        while table_end > table_index + 1 and _is_blank_or_comment(lines[table_end - 1]):
+            table_end -= 1
         lines.insert(table_end, f"{key} = {value}")
     return line_ending.join(lines) + line_ending
+
+
+def _is_blank_or_comment(line: str) -> bool:
+    return not line.strip() or line.strip().startswith("#")
 
 
 def _replace_assignment(lines: list[str], *, key: str, value: str, start: int, end: int) -> bool:

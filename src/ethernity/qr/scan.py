@@ -27,7 +27,7 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn, Protocol
 
 from ethernity.security.resource_worker import (
     DisposableWorkerError,
@@ -60,6 +60,35 @@ class NoQrPayloadsError(QrScanError):
     pass
 
 
+class ScanFileListener(Protocol):
+    """Is told of each file while a scan runs. What a scan returns or raises stays the same."""
+
+    def started(self, path: Path) -> None:
+        """The file is scanned now."""
+
+    def scanned(self, path: Path, payloads: Sequence[bytes]) -> None:
+        """The file was scanned. It can have no payloads."""
+
+    def failed(self, path: Path) -> None:
+        """The file could not be scanned. The error is raised right after this."""
+
+    def refused(self, path: Path) -> None:
+        """The file was scanned, but has no payloads and needs some. An error is raised then."""
+
+
+class ScanStore(Protocol):
+    """Keeps the payloads of scanned files, so that an unchanged file is not scanned again."""
+
+    def payloads_of(self, path: Path, scan: Callable[[], list[bytes]]) -> list[bytes]:
+        """Return the payloads that are kept of the file, or else those that ``scan`` finds.
+
+        What ``scan`` raises is raised here too.
+        """
+
+    def forget(self, path: Path) -> None:
+        """The file was refused. Nothing of it is kept."""
+
+
 @dataclass(frozen=True)
 class QrDecoder:
     """Decoder adapter used to scan QR payloads from paths and image bytes."""
@@ -90,6 +119,7 @@ __all__ = [
     "NoQrPayloadsError",
     "QrDecoder",
     "QrScanError",
+    "ScanStore",
     "ScannedQrPayload",
     "looks_like_image",
     "looks_like_pdf",
@@ -171,8 +201,13 @@ def scan_qr_payloads_with_sources(
     paths: Sequence[str | Path],
     *,
     on_progress: Callable[[int], None] | None = None,
+    listener: ScanFileListener | None = None,
+    store: ScanStore | None = None,
 ) -> list[ScannedQrPayload]:
-    """Scan one or more paths and return decoded QR payload bytes with source paths."""
+    """Scan one or more paths and return decoded QR payload bytes with source paths.
+
+    A file whose payloads are in ``store`` is not opened, but counts and is told like the others.
+    """
 
     decoder = _load_decoder()
     payloads: list[ScannedQrPayload] = []
@@ -191,16 +226,15 @@ def scan_qr_payloads_with_sources(
             raise QrScanError(
                 f"scan exceeded MAX_SCAN_TOTAL_WALL_SECONDS ({MAX_SCAN_TOTAL_WALL_SECONDS:g})"
             )
-        source_payloads = (
-            _scan_one_path_disposable(
-                path,
-                wall_seconds=min(MAX_SCAN_WORKER_WALL_SECONDS, remaining_wall_seconds),
-            )
-            if decoder.name == "zxingcpp"
-            else _scan_one_path(path, decoder)
+        source_payloads = _scan_and_tell(
+            path,
+            decoder,
+            wall_seconds=min(MAX_SCAN_WORKER_WALL_SECONDS, remaining_wall_seconds),
+            listener=listener,
+            store=store,
         )
         if scan_input.explicit and not source_payloads:
-            raise NoQrPayloadsError(f"explicit scan input contains no QR codes: {path}")
+            _refuse_without_codes(path, listener=listener, store=store)
         if len(payloads) + len(source_payloads) > MAX_SCAN_QR_PAYLOADS:
             raise QrScanError(
                 f"decoded QR payloads exceed MAX_SCAN_QR_PAYLOADS ({MAX_SCAN_QR_PAYLOADS})"
@@ -234,6 +268,51 @@ def _scan_one_path(path: Path, decoder: QrDecoder) -> list[bytes]:
     if suffix in _IMAGE_SUFFIXES:
         return _scan_image(path, decoder)
     raise QrScanError(f"unsupported scan file content: {path}")
+
+
+def _scan_and_tell(
+    path: Path,
+    decoder: QrDecoder,
+    *,
+    wall_seconds: float,
+    listener: ScanFileListener | None,
+    store: ScanStore | None,
+) -> list[bytes]:
+    """Scan one file, and tell the listener before and after."""
+
+    if listener is None:
+        return _scan_or_reuse(path, decoder, wall_seconds=wall_seconds, store=store)
+    listener.started(path)
+    try:
+        payloads = _scan_or_reuse(path, decoder, wall_seconds=wall_seconds, store=store)
+    except Exception:
+        listener.failed(path)
+        raise
+    listener.scanned(path, [bytes(payload) for payload in payloads])
+    return payloads
+
+
+def _refuse_without_codes(
+    path: Path, *, listener: ScanFileListener | None, store: ScanStore | None
+) -> NoReturn:
+    if store is not None:
+        store.forget(path)
+    if listener is not None:
+        listener.refused(path)
+    raise NoQrPayloadsError(f"explicit scan input contains no QR codes: {path}")
+
+
+def _scan_or_reuse(
+    path: Path, decoder: QrDecoder, *, wall_seconds: float, store: ScanStore | None
+) -> list[bytes]:
+    scan = functools.partial(_scan_with, path, decoder, wall_seconds=wall_seconds)
+    return scan() if store is None else store.payloads_of(path, scan)
+
+
+def _scan_with(path: Path, decoder: QrDecoder, *, wall_seconds: float) -> list[bytes]:
+    if decoder.name == "zxingcpp":
+        return _scan_one_path_disposable(path, wall_seconds=wall_seconds)
+    return _scan_one_path(path, decoder)
 
 
 def _scan_one_path_disposable(path: Path, *, wall_seconds: float) -> list[bytes]:

@@ -23,18 +23,24 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from ethernity.encoding.framing import Frame, encode_frame
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.page_sizes import (
     DEFAULT_PAPER_SIZE_NAME,
     PaperSize,
     normalize_paper_size_name,
+    registered_paper,
     resolve_paper_size,
 )
+from ethernity.render.doc_types import SHARD_DOC_TYPES
 
 if TYPE_CHECKING:
-    from ethernity.encoding.framing import Frame
     from ethernity.qr.codec import QrConfig
     from ethernity.render.recovery_meta import RecoveryMeta
+
+POINT_TO_MM = 25.4 / 72.0
+# How far painted content may sit from its measured place before validation rejects it.
+PAINT_TOLERANCE_MM = 0.02
 
 
 @dataclass(frozen=True)
@@ -54,11 +60,34 @@ class DocumentOrigin:
 
 
 @dataclass(frozen=True)
+class ShardPosition:
+    """One shard's place in its set and the quorum that set needs."""
+
+    index: int
+    total: int
+    threshold: int
+
+    def __post_init__(self) -> None:
+        if min(self.index, self.total, self.threshold) < 1:
+            raise ValueError("shard index, total, and threshold must be at least 1")
+        if self.threshold > self.total:
+            raise ValueError("shard threshold cannot exceed shard total")
+
+
+@dataclass(frozen=True)
 class FallbackSection:
     """A labeled frame included in fallback text sections."""
 
     label: str | None
     frame: Frame
+
+
+@dataclass(frozen=True)
+class CodeLabel:
+    """What is printed over one code of a recovery kit, such as SPARE 21."""
+
+    word: str
+    number: int
 
 
 @dataclass(frozen=True)
@@ -73,32 +102,45 @@ class RenderInputs:
     design_name: str = "sentinel"
     qr_config: QrConfig | None = None
     qr_payloads: Sequence[bytes | str] | None = None
+    # One per QR payload, for a document whose codes do not all use ``qr_config``.
+    qr_configs: Sequence[QrConfig] | None = None
+    # One per QR payload, for a document whose codes are not simply counted.
+    code_labels: Sequence[CodeLabel] | None = None
     fallback_sections: Sequence[FallbackSection] | None = None
     render_qr: bool = True
     render_fallback: bool = True
-    key_lines: Sequence[str] | None = None
     recovery_meta: RecoveryMeta | None = None
+    shard: ShardPosition | None = None
     layout_debug_json_path: str | Path | None = None
     page_size: PaperSize | None = None
     on_page: Callable[[str, int, int], None] | None = None
+    # Hears the document type, the number of a page that was read back from the finished PDF
+    # without a fault, and how many pages there are.
+    on_checked_page: Callable[[str, int, int], None] | None = None
 
     def __post_init__(self) -> None:
         if self.origin is None:
             raise ValueError("render origin is required")
+        is_shard_document = self.doc_type.strip().lower() in SHARD_DOC_TYPES
+        if is_shard_document and self.shard is None:
+            raise ValueError("shard position is required for shard documents")
+        if self.shard is not None and not is_shard_document:
+            raise ValueError("shard position is only valid for shard documents")
         if self.render_fallback and not self.fallback_sections:
             raise ValueError("fallback_sections are required when render_fallback is enabled")
         if self.page_size is not None and not isinstance(self.page_size, PaperSize):
             raise TypeError("page_size must be a PaperSize")
         configured_name = self.context.get("paper_size")
-        resolved_page_size = self.page_size
-        if resolved_page_size is None:
+        if self.page_size is None:
             raw_name = (
                 configured_name
                 if isinstance(configured_name, str) and configured_name.strip()
                 else DEFAULT_PAPER_SIZE_NAME
             )
             resolved_page_size = resolve_paper_size(raw_name)
-            object.__setattr__(self, "page_size", resolved_page_size)
+        else:
+            resolved_page_size = registered_paper(self.page_size)
+        object.__setattr__(self, "page_size", resolved_page_size)
         if (
             isinstance(configured_name, str)
             and configured_name.strip()
@@ -111,6 +153,20 @@ class RenderInputs:
         normalized_context = dict(self.context)
         normalized_context["paper_size"] = resolved_page_size.name
         object.__setattr__(self, "context", normalized_context)
+
+    @property
+    def paper(self) -> PaperSize:
+        """The registered paper that the document is printed on, given or named in the context."""
+
+        assert self.page_size is not None
+        return self.page_size
+
+    def encoded_payloads(self) -> tuple[bytes | str, ...]:
+        """Return the given QR payloads, or the encoded frames when none were given."""
+
+        if self.qr_payloads is not None:
+            return tuple(self.qr_payloads)
+        return tuple(encode_frame(frame) for frame in self.frames)
 
 
 @dataclass(frozen=True)
@@ -189,6 +245,8 @@ class RenderTextLine:
     x_mm: float
     baseline_y_mm: float
     color: tuple[int, int, int]
+    font_size_pt: float
+    angle_deg: float = 0
 
 
 @dataclass(frozen=True)
@@ -206,6 +264,13 @@ class ComponentLayout:
     font_size_pt: float | None = None
     text_lines: tuple[RenderTextLine, ...] = ()
     text_metadata: RenderTextMetadata | None = None
+    ink_regions: tuple[RenderRect, ...] | None = None
+
+    @property
+    def value_label(self) -> str:
+        """Name the printed value in validation errors."""
+
+        return self.text_metadata.role.replace("_", " ") if self.text_metadata else "planned text"
 
 
 @dataclass(frozen=True)
@@ -236,6 +301,16 @@ class PageLayout:
     @property
     def overflow(self) -> bool:
         return bool(self.overflow_component_ids or self.out_of_bounds_component_ids)
+
+    def painted_text_lines(self) -> tuple[tuple[ComponentLayout, RenderTextLine], ...]:
+        """Return every line that puts glyphs on the page, in paint order."""
+
+        return tuple(
+            (component, line)
+            for component in self.components
+            for line in component.text_lines
+            if line.text
+        )
 
 
 @dataclass(frozen=True)

@@ -100,7 +100,6 @@ jobs:
       - name: Generate kit bundles
         working-directory: kit
         env:
-          ETHERNITY_KIT_COMPRESSION: gzip
           ETHERNITY_KIT_VARIANTS: both
         run: |
           rm -f ../src/ethernity/resources/kit/recovery_kit*.bundle.html
@@ -168,32 +167,38 @@ jobs:
           name: release-python
           path: release-files
 
-      - name: Prepare installers and checksums from the verified archives
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-sboms-*
+          merge-multiple: true
+          path: release-sboms
+
+      - name: Prepare the install script and checksums from the verified archives
         run: uv run python -m tooling.release.installers --tag "${{ needs.precheck.outputs.tag }}" --repo "$GITHUB_REPOSITORY"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Sign the checksums and verify the signature
+        run: uv run python -m tooling.release.cli sign
+
+      - name: Upload the signed checksums and the files made here
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-installers
+          name: release-signed
           retention-days: 30
           if-no-files-found: error
           path: |
             release-files/install.sh
-            release-files/install.ps1
+            release-files/ethernity-*-sboms.zip
             release-files/SHA256SUMS
-            release-files/MinorGlitch.Ethernity.yaml
+            release-files/SHA256SUMS.sigstore.json
 
-      - name: Sign and verify release files
-        env:
-          RELEASE_TAG: ${{ needs.precheck.outputs.tag }}
-        run: uv run python -m tooling.release.cli sign
-
-      - name: Upload signature bundles
+      # Only a stable version has them. A draft keeps them too, for when it is published by hand.
+      - name: Upload WinGet manifests for the submission
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-signatures
-          retention-days: 30
-          if-no-files-found: error
-          path: release-files/*.sigstore.json
+          name: winget-manifests
+          retention-days: 90
+          if-no-files-found: ignore
+          path: winget-manifests/*.yaml
 
   release:
     needs: [precheck, signatures]
@@ -223,15 +228,11 @@ jobs:
           path: release-files
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-signatures
+          name: release-signed
           path: release-files
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-python
-          path: release-files
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-installers
           path: release-files
 
       - uses: ./.github/actions/setup-python

@@ -33,7 +33,6 @@ from ethernity.page_sizes import PAPER_SIZES, PaperSize, PaperSizeName, resolve_
 from ethernity.render.doc_types import DOC_TYPES
 
 DESIGN_DEFINITION_FILENAME = "design.json"
-DESIGN_STYLE_FILENAME = "style.json"
 _DESIGN_DEFINITION_KEYS = frozenset(
     {"schema_version", "name", "style", "documents", "page_support"}
 )
@@ -197,6 +196,7 @@ def list_design_definitions(root: Path = DESIGNS_RESOURCE_ROOT) -> dict[str, Des
     return definitions
 
 
+@lru_cache(maxsize=32)
 def load_design_definition_by_name(name: str) -> DesignDefinition:
     """Load a packaged direct-render design definition by design name."""
 
@@ -205,12 +205,6 @@ def load_design_definition_by_name(name: str) -> DesignDefinition:
     if definition is not None:
         return definition
     raise ValueError(f"unknown renderer design: {name}")
-
-
-def design_definition_path(name: str) -> Path:
-    """Return the packaged definition path for a design name."""
-
-    return load_design_definition_by_name(name).directory / DESIGN_DEFINITION_FILENAME
 
 
 def supported_paper_size_names(
@@ -427,10 +421,8 @@ def _reject_unknown_keys(
 
 __all__ = [
     "DESIGN_DEFINITION_FILENAME",
-    "DESIGN_STYLE_FILENAME",
     "DesignDefinition",
     "PageGeometrySupport",
-    "design_definition_path",
     "list_design_definitions",
     "load_design_definition",
     "load_design_definition_by_name",

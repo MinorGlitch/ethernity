@@ -1,24 +1,21 @@
 import { inspectCollectedDocuments } from "../app/frames_cipher.js";
-import { selectShardInputs, selectShardKeyLabel } from "../app/state/selectors.js";
-import {
-  addMainDocumentFrame,
-  primaryDocumentRecord,
-  documentCounts,
-} from "../app/documents/store.js";
+import { selectProgress } from "../app/state/selectors.js";
+import { addMainDocumentFrame, documentCounts } from "../app/documents/store.js";
 import { addShardPayloadFrame, activeShardSetRecord, shardCounts } from "../app/shard_store.js";
-import { parseAutoPayload } from "../app/frames_parse.js";
+import { parsePages } from "../app/frames_parse.js";
 import {
   buildFrame,
   encodeZBase32,
   toUnpaddedBase64,
   createTestDocument,
-  ensureAtob,
+  primaryDocumentRecord,
 } from "./protocol_test_data.mjs";
 import {
   FRAME_TYPE_MAIN,
   SHARD_KEY_PASSPHRASE,
   SHARD_KEY_SIGNING_SEED,
   MAX_QR_PAYLOAD_CHARS,
+  textDecoder,
 } from "../app/constants.js";
 import { dispatchPatch } from "../app/state_actions.js";
 import assert from "node:assert/strict";
@@ -44,8 +41,6 @@ import {
 import { validateManifestPath } from "../lib/path_validation.js";
 import { makeZip } from "../lib/zip.js";
 
-ensureAtob();
-
 test("encoding primitives enforce strict payload and varint rules", () => {
   assert.equal(decodePayloadString(""), null);
   assert.equal(decodePayloadString("A".repeat(MAX_QR_PAYLOAD_CHARS + 1)), null);
@@ -54,6 +49,8 @@ test("encoding primitives enforce strict payload and varint rules", () => {
   assert.equal(decodePayloadString("abc-"), null);
   assert.equal(decodePayloadString("abcde"), null);
   assert.equal(decodePayloadString("AB"), null);
+  assert.equal(decodePayloadString("YQ=="), null);
+  assert.equal(decodePayloadString("YWJjZA-_"), null);
 
   const decoded = decodePayloadString("YQ");
   assert.ok(decoded instanceof Uint8Array);
@@ -71,6 +68,7 @@ test("encoding primitives enforce strict payload and varint rules", () => {
   assert.throws(() => decodeZBase32("\u212a"), /invalid z-base-32 character/);
 
   assert.throws(() => readUvarint(Uint8Array.of(0x80), 0), /truncated varint/);
+  assert.throws(() => readUvarint(Uint8Array.of(0x80, 0x00), 0), /overlong varint/);
   assert.throws(
     () => readUvarint(Uint8Array.of(0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02), 0),
     /varint too large/,
@@ -84,41 +82,23 @@ test("encoding primitives enforce strict payload and varint rules", () => {
   assert.deepEqual(Array.from(hexToBytes("0a0b")), [10, 11]);
 });
 
-test("CBOR codec roundtrips deterministically encoded values and rejects malformed payloads", () => {
-  const value = {
-    z: true,
-    a: "text",
-    arr: [1, -2, null, new Uint8Array([1, 2, 3])],
-    n: 1.5,
-  };
-  const encoded = encodeCbor(value);
-  const decoded = decodeCbor(encoded);
+test("text decoding keeps a leading U+FEFF as data", () => {
+  const path = "﻿notes.txt";
+  const encoded = encodeCbor({ path });
 
-  assert.equal(decoded.a, "text");
-  assert.equal(decoded.z, true);
-  assert.equal(decoded.arr[1], -2);
-  assert.deepEqual(Array.from(decoded.arr[3]), [1, 2, 3]);
+  assert.equal(decodeDeterministicCbor(encoded, "probe").path, path);
+  assert.equal(decodeCbor(encoded).path, path);
+  assert.equal(validateManifestPath(path), path);
 
-  assert.equal(decodeCbor(Uint8Array.of(0xf9, 0x3e, 0x00)), 1.5);
-  assert.equal(decodeDeterministicCbor(Uint8Array.of(0xf9, 0x3e, 0x00), "probe"), 1.5);
-  assert.equal(decodeDeterministicCbor(Uint8Array.of(0xf9, 0x3c, 0x00), "probe"), 1);
+  // Shard-recovered passphrases use the shared decoder and must stay byte-exact.
+  const secret = Uint8Array.of(0xef, 0xbb, 0xbf, 0x61);
+  assert.equal(textDecoder.decode(secret), "﻿a");
 
-  const f32Value = Math.fround(1.1);
-  const f32Bytes = new Uint8Array(5);
-  f32Bytes[0] = 0xfa;
-  new DataView(f32Bytes.buffer, f32Bytes.byteOffset + 1, 4).setFloat32(0, f32Value);
-  assert.equal(decodeDeterministicCbor(f32Bytes, "probe"), f32Value);
-
-  const overlyWideFloat32 = Uint8Array.of(0xfa, 0x3f, 0xc0, 0x00, 0x00); // 1.5 encoded as float32
-  assert.throws(() => decodeDeterministicCbor(overlyWideFloat32, "probe"), /deterministic CBOR/);
-
+  // Invalid UTF-8 is still rejected by the deterministic re-encode check.
   assert.throws(
-    () => decodeDeterministicCbor(Uint8Array.of(0x18, 0x01), "probe"),
+    () => decodeDeterministicCbor(Uint8Array.of(0x62, 0xc3, 0x28), "probe"),
     /deterministic CBOR/,
   );
-  assert.throws(() => decodeCbor(Uint8Array.of(0x5f)), /indefinite CBOR lengths not supported/);
-  assert.throws(() => decodeCbor(Uint8Array.of(0xf8, 0x00)), /unsupported CBOR simple value/);
-  assert.throws(() => encodeCbor(undefined), /unsupported CBOR value/);
 });
 
 test("path validation and zip creation enforce safe relative paths", async () => {
@@ -210,8 +190,9 @@ test("state cloning and reset preserve mutable-field isolation", () => {
   );
   const committedDocument = primaryDocumentRecord(committed);
   const committedShards = activeShardSetRecord(committed);
-  primaryDocumentRecord(cloned).mainFrames.clear();
-  primaryDocumentRecord(cloned).authStatus = "invalid signature";
+  const clonedDocument = primaryDocumentRecord(cloned);
+  clonedDocument.mainFrames.clear();
+  clonedDocument.authStatus = "invalid signature";
   activeShardSetRecord(cloned).shardFrames.get(1).signatureVerified = false;
   activeShardSetRecord(cloned).shardFrames.get(1).share[0] = 8;
   assert.equal(committedDocument.mainFrames.size, 1);
@@ -316,13 +297,23 @@ test("record selection and diagnostics follow the stored records", () => {
   addShardPayloadFrame(state, first, payload);
   const firstSetKey = state.activeShardSetKey;
   addShardPayloadFrame(state, second, { ...payload, keyType: SHARD_KEY_SIGNING_SEED });
-  assert.equal(selectShardKeyLabel(state), "signing key");
-  assert.notEqual(primaryDocumentRecord(state).docIdHex, selectShardInputs(state).docIdHex);
-  state.primaryDocIdHex = "02";
-  assert.equal(primaryDocumentRecord(state).docIdHex, selectShardInputs(state).docIdHex);
+  assert.equal(activeShardSetRecord(state).docIdHex, "02");
+  state.recoveredShardSecret = "secret";
+  assert.equal(selectProgress(state).secret, "Recovered signing key: secret");
   state.activeShardSetKey = firstSetKey;
-  assert.equal(selectShardKeyLabel(state), "passphrase");
-  assert.equal(selectShardInputs(state).docIdHex, "01");
+  assert.equal(activeShardSetRecord(state).docIdHex, "01");
+  assert.equal(selectProgress(state).secret, "");
+  state.agePassphrase = "typed by hand";
+  assert.equal(selectProgress(state).secret, "Recovered passphrase: secret");
+  assert.deepEqual(
+    selectProgress(state).rows.map(({ label, parts, note }) => [label, parts, note]),
+    [
+      ["Backup 01", [true], "Complete"],
+      ["Backup 02", [true], "Complete"],
+      ["Passphrase sheets", [true], "1 of 1 needed"],
+      ["Signing key sheets", [true], "1 of 1 needed"],
+    ],
+  );
   activeShardSetRecord(state).conflicts += 1;
   assert.equal(shardCounts(state).conflicts, 1);
 
@@ -334,9 +325,9 @@ test("record selection and diagnostics follow the stored records", () => {
 test("malformed AUTH text remains an error when more documents arrive", () => {
   const state = createInitialState();
   const frame = buildFrame({ frameType: FRAME_TYPE_MAIN, data: Uint8Array.of(1) });
-  parseAutoPayload(state, `MAIN FRAME\n${encodeZBase32(frame)}\nAUTH FRAME\nnot-valid!`);
+  parsePages(state, `MAIN FRAME\n${encodeZBase32(frame)}\nAUTH FRAME\nnot-valid!`);
   assert.equal(documentCounts(state).authErrors, 1);
-  parseAutoPayload(
+  parsePages(
     state,
     toUnpaddedBase64(
       buildFrame({

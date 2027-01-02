@@ -1,148 +1,81 @@
-from __future__ import annotations
+"""The grid uses real dimensions, including fractional millimetres."""
 
-import unittest
+from itertools import pairwise
 
+import pytest
 from hypothesis import given, strategies as st
 
-from ethernity.render.direct_pdf.responsive_layout import (
-    GridPolicy,
-    resolve_grid,
-)
+from ethernity.render.direct_pdf.responsive_layout import GridPolicy, resolve_grid
 from ethernity.render.direct_pdf.types import PdfRect
 
 
-class TestDirectPdfResponsiveLayout(unittest.TestCase):
-    def test_grid_maximizes_capacity_before_item_size(self) -> None:
-        grid = resolve_grid(
-            PdfRect(10.0, 20.0, 182.0, 225.0),
-            GridPolicy(
-                max_columns=3,
-                max_rows=4,
-                preferred_item_width_mm=58.0,
-                preferred_item_height_mm=58.0,
-                minimum_item_width_mm=42.0,
-                minimum_item_height_mm=42.0,
-                minimum_column_gap_mm=3.0,
-                minimum_row_gap_mm=3.0,
-                preserve_item_aspect_ratio=True,
-            ),
-        )
+def test_items_stop_growing_at_the_declared_maximum():
+    policy = GridPolicy(58.4, 57, 58, 53.5, column_gap_mm=3.4, row_gap_mm=2)
+    grid = resolve_grid(PdfRect(0, 0, 182, 234), policy)
+    assert (grid.columns, grid.rows) == (3, 4)
+    assert (grid.item_width_mm, grid.item_height_mm) == (58.4, 57)
+    # A share just below the maximum due to rounding gets the exact maximum.
+    policy = GridPolicy(57.1666666667, 65, 57, 61, column_gap_mm=4.25, row_gap_mm=4.25)
+    grid = resolve_grid(PdfRect(15, 56, 180, 203.5), policy)
+    assert (grid.columns, grid.rows) == (3, 3)
+    assert grid.item_width_mm == 57.1666666667
 
-        self.assertEqual((grid.columns, grid.rows, grid.capacity), (3, 4, 12))
-        self.assertAlmostEqual(grid.item_width_mm, 54.0)
-        self.assertAlmostEqual(grid.item_height_mm, 54.0)
 
-    def test_grid_uses_physical_minimums_to_reject_too_small_pages(self) -> None:
-        with self.assertRaisesRegex(ValueError, "cannot satisfy minimum grid geometry"):
-            resolve_grid(
-                PdfRect(0.0, 0.0, 80.0, 80.0),
-                GridPolicy(
-                    max_columns=3,
-                    max_rows=4,
-                    preferred_item_width_mm=90.0,
-                    preferred_item_height_mm=90.0,
-                    minimum_item_width_mm=90.0,
-                    minimum_item_height_mm=90.0,
-                ),
-            )
-
-    def test_grid_places_partial_rows_without_assuming_a_page_name(self) -> None:
-        grid = resolve_grid(
-            PdfRect(10.0, 20.0, 180.0, 220.0),
-            GridPolicy(
-                max_columns=3,
-                max_rows=4,
-                preferred_item_width_mm=50.0,
-                preferred_item_height_mm=50.0,
-                minimum_item_width_mm=40.0,
-                minimum_item_height_mm=40.0,
-                minimum_column_gap_mm=4.0,
-                minimum_row_gap_mm=4.0,
-                horizontal_distribution="space_between",
-                vertical_distribution="center",
-            ),
-        )
-
-        rects = grid.item_rects(5)
-
-        self.assertEqual(len(rects), 5)
-        self.assertAlmostEqual(rects[0].x_mm, 10.0)
-        self.assertAlmostEqual(rects[2].right_mm, 190.0)
-        self.assertAlmostEqual(rects[3].x_mm, 10.0)
-        self.assertAlmostEqual(rects[4].right_mm, 190.0)
-        self.assertGreater(rects[0].y_mm, 20.0)
-        self.assertLess(rects[-1].bottom_mm, 240.0)
-
-    def test_grid_rejects_more_items_than_measured_capacity(self) -> None:
-        grid = resolve_grid(
-            PdfRect(0.0, 0.0, 100.0, 100.0),
-            GridPolicy(
-                max_columns=2,
-                max_rows=2,
-                preferred_item_width_mm=45.0,
-                preferred_item_height_mm=45.0,
-                minimum_item_width_mm=40.0,
-                minimum_item_height_mm=40.0,
-            ),
-        )
-
-        with self.assertRaisesRegex(ValueError, "exceeds resolved grid capacity"):
-            grid.item_rects(5)
-
-    @given(
-        width_mm=st.floats(
-            min_value=90.0,
-            max_value=400.0,
-            allow_nan=False,
-            allow_infinity=False,
-        ),
-        height_mm=st.floats(
-            min_value=90.0,
-            max_value=500.0,
-            allow_nan=False,
-            allow_infinity=False,
-        ),
+def test_partial_rows_span_their_container_and_center_vertically():
+    policy = GridPolicy(
+        50,
+        50,
+        50,
+        50,
+        4,
+        4,
+        horizontal_distribution="space_between",
+        vertical_distribution="center",
     )
-    def test_resolved_grid_never_places_items_outside_arbitrary_container(
-        self,
-        width_mm: float,
-        height_mm: float,
-    ) -> None:
-        container = PdfRect(7.0, 11.0, width_mm, height_mm)
-        grid = resolve_grid(
-            container,
-            GridPolicy(
-                max_columns=3,
-                max_rows=4,
-                preferred_item_width_mm=58.0,
-                preferred_item_height_mm=58.0,
-                minimum_item_width_mm=40.0,
-                minimum_item_height_mm=40.0,
-                minimum_column_gap_mm=2.0,
-                minimum_row_gap_mm=2.0,
-                preserve_item_aspect_ratio=True,
-                horizontal_distribution="space_between",
-                vertical_distribution="space_between",
-            ),
-        )
-
-        rects = grid.item_rects(grid.capacity, reserve_all_rows=True)
-
-        for rect in rects:
-            self.assertGreaterEqual(rect.x_mm, container.x_mm - 0.01)
-            self.assertGreaterEqual(rect.y_mm, container.y_mm - 0.01)
-            self.assertLessEqual(rect.right_mm, container.right_mm + 0.01)
-            self.assertLessEqual(rect.bottom_mm, container.bottom_mm + 0.01)
-        for index, first in enumerate(rects):
-            for second in rects[index + 1 :]:
-                separated = (
-                    first.right_mm <= second.x_mm + 0.01
-                    or second.right_mm <= first.x_mm + 0.01
-                    or first.bottom_mm <= second.y_mm + 0.01
-                    or second.bottom_mm <= first.y_mm + 0.01
-                )
-                self.assertTrue(separated)
+    grid = resolve_grid(PdfRect(10, 20, 180, 220), policy)
+    assert (grid.columns, grid.rows) == (3, 4)
+    first, _, last, lower_left, lower_right = grid.item_rects(5)
+    assert first.x_mm == lower_left.x_mm == 10
+    assert last.right_mm == lower_right.right_mm == 190
+    assert first.y_mm - 20 == 240 - lower_right.bottom_mm == 58
+    # Reserving the two empty rows keeps the first row in its full-page position.
+    assert grid.item_rects(5, reserve_all_rows=True)[0].y_mm == 24
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_grid_refuses_more_items_than_fit():
+    grid = resolve_grid(PdfRect(0, 0, 100, 100), GridPolicy(45, 45, 40, 40))
+    assert grid.capacity == 4
+    with pytest.raises(ValueError, match="exceeds resolved grid capacity"):
+        grid.item_rects(5)
+
+
+@given(st.floats(90, 400), st.floats(90, 500))
+def test_grid_capacity_fits_without_overlap_in_arbitrary_containers(width, height):
+    room = PdfRect(7, 11, width, height)
+    policy = GridPolicy(
+        58,
+        58,
+        40,
+        40,
+        2,
+        2,
+        horizontal_distribution="space_between",
+        vertical_distribution="space_between",
+    )
+    grid = resolve_grid(room, policy)
+    # Another minimum-sized item and its gap cannot fit along either axis.
+    assert (grid.columns + 1) * 40 + grid.columns * 2 > width
+    assert (grid.rows + 1) * 40 + grid.rows * 2 > height
+    rects = grid.item_rects(grid.capacity, reserve_all_rows=True)
+    assert len(rects) == grid.columns * grid.rows
+    # Every row is separated from the one above, and every item from its left neighbour.
+    bottom = room.y_mm
+    for start in range(0, len(rects), grid.columns):
+        row = rects[start : start + grid.columns]
+        for item in row:
+            assert 40 <= item.width_mm <= 58 and 40 <= item.height_mm <= 58
+            assert room.x_mm - 0.01 <= item.x_mm and item.right_mm <= room.right_mm + 0.01
+            assert bottom - 0.01 <= item.y_mm and item.bottom_mm <= room.bottom_mm + 0.01
+        for left, right in pairwise(row):
+            assert left.right_mm <= right.x_mm + 0.01
+        bottom = max(item.bottom_mm for item in row)

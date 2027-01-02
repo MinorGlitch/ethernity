@@ -3,6 +3,9 @@
 ## Set up the project
 
 Use Python 3.11 or newer and the uv version required by [pyproject.toml](pyproject.toml).
+The checkout defaults to Python 3.14 so local branch coverage can use `sys.monitoring`,
+as it does on Linux CI. To check the minimum supported version in a separate environment,
+use `uv run --isolated --python 3.11 --locked --extra dev python -m tooling.check_tests`.
 The browser kit uses npm and Node.js 24.19+ on the 24.x line, or Node.js 26.5 or newer.
 Earlier Node versions accept extra gzip members that browsers reject. CI uses Node.js 24.
 `npm ci` installs the pinned Zopfli build dependency; no separate compressor is required.
@@ -43,9 +46,38 @@ logic together; avoid forwarding wrappers and new context objects whose only pur
 a size limit. Comments and docstrings should explain constraints and reasons that the code does not
 already express. In tests, use shared fixtures for repeated setup and patching.
 
-The [repository guidance](AGENTS.md) describes module boundaries and rules for coding agents.
-Task and recovery behavior belongs in the shared task and workflow layers so the app and commands
-use the same rules.
+The [repository guidance](AGENTS.md) describes the structure and the rules for coding agents.
+What a job accepts and does belongs in the job, so the app and the commands use the same rules.
+The words and the layout belong to the app or the command that shows them.
+
+## Choose what to test
+
+Start with the failure someone would notice. Put the check where it can distinguish a
+correct result from that failure. For example, restore the bytes from a printed backup
+to prove a large compressible file fits. A test of the size estimate alone cannot do that.
+
+| Area | Evidence to keep |
+| --- | --- |
+| Cryptography and released formats | Independent vectors, frozen fixtures from released versions, malformed input and compatibility refusals |
+| Recovery | Restored files and trust decisions with real documents, wrong credentials, damaged pages and incomplete histories |
+| Jobs | Public request checks and execution, including direct calls that bypass frontend validation |
+| Publication | Files left on disk after success, races, injected failures and cancellation on either side of the final save |
+| Desk and widgets | Representative keyboard and mouse journeys, focus, accessible input, stale work, retries and blocked actions |
+| Drawings | Geometry, readable text, secrecy, reduced motion and approved terminal snapshots |
+| Printing | Finished PDFs, scannable codes, capacity limits, layout bounds and critical recovery instructions |
+| Commands | Recorded output, exit status, consent, argument handling and representative subprocess runs |
+| Browser kit | Frozen backups, real generated bundles, scanned pages, worker failures and downloaded file contents |
+
+Use the cheapest test that can catch the regression. Keep a second check when it proves
+something different, such as a command prompting for consent and the job independently
+refusing an unsafe request. Share expensive read-only inputs. Give writes their own destinations.
+Exercise each distinct refusal, boundary and supported format. Add a matrix only when the
+interaction between its dimensions can change the result.
+
+Avoid rebuilding a renderer in the test, replaying private callback sequences, or repeating
+snapshot text in widget assertions. Keep an independent expected result for safety messages,
+published formats and recorded commands. When retiring a test, identify where its important
+failure would still be caught.
 
 ## Check your change
 
@@ -63,10 +95,12 @@ uv run --locked --extra dev python -m tooling.check_tests
 ```
 
 The last command runs every Python test, including integration, E2E and terminal visuals, and
-enforces the application (85%) and document-inspector (45%) branch coverage thresholds. It needs
-the generated kit bundles and npm dependencies from setup, Node.js, and Poppler's `pdftoppm` and
-`pdfinfo` commands. Install Poppler with `brew install poppler` on macOS or your system package
-manager. Missing prerequisites fail the full check instead of silently skipping those tests.
+checks both branch coverage and combined line and branch coverage. The minimum for each
+measure is 85% for the package, 85% for the terminal app and 45% for the document inspector.
+The runner ignores `PYTEST_ADDOPTS` so local filters cannot silently narrow these checks.
+The full check needs the generated kit bundles and npm dependencies from setup, Node.js, and
+Poppler's `pdftoppm` and `pdfinfo` commands. Install Poppler with `brew install poppler` on
+macOS or your system package manager. Missing prerequisites fail the full check instead of silently skipping those tests.
 
 [tooling/check_tests.py](tooling/check_tests.py) owns the test selections, worker limits and
 coverage gates used by both the local command and CI. The default runs all Python suites;
@@ -74,8 +108,16 @@ passing a suite name runs only that group and prints a reminder that the check i
 
 ```sh
 uv run --locked --extra dev python -m tooling.check_tests core
-uv run --locked --extra dev python -m tooling.check_tests ui-1
+uv run --locked --extra dev python -m tooling.check_tests ui
 ```
+
+The `ui` command runs two disjoint groups, `ui-opened` for opened-backup journeys and
+`ui-other` for the rest of `tests/ui`. CI runs the groups in parallel. The full check requires
+fresh branch data from both groups, Core and Rendering before combining coverage.
+
+On macOS and Linux only one run of this command is at work at a time, across all checkouts and
+worktrees of a user: a second one says which run it waits for and starts when that one ends. Direct
+`pytest` commands do not wait, so keep them small while a check is running.
 
 Use targeted `pytest` commands during development, then the full command before pushing. UI
 copy also appears in task results and integration tests, so a passing UI suite alone does not
@@ -85,16 +127,17 @@ instructions, update the expected text and retain the checks for output, state a
 Do not import production messages into test expectations, which would make both change together.
 
 The [CI workflow](.github/workflows/ci.yml) selects short documentation checks when a pull request
-or push changes only root Markdown files, Markdown under `docs/`, the README media under
+changes only root Markdown files, Markdown under `docs/`, the README media under
 `images/readme/`, or the named README logos and media guides in
 [`ci_plan.py`](tooling/release/ci_plan.py). It checks spelling and that the repository and package
 README files are present and nonempty, without installing the app or building packages.
 Demo scripts, application icons, source code, tests, dependencies, CI files
 and any unrecognized paths run the full checks. Mixed changes also run the full checks.
 `docs/format_rationale.md` also keeps full CI because a test validates its recovery phrase example.
-Scheduled and manually dispatched runs always use full CI; missing or empty change comparisons
-do too. The required `ci-gate` runs in both cases and rejects failed, cancelled, missing or
-unexpectedly skipped jobs.
+Release notes under `docs/releases/` run the checks that validate published release text.
+Every push to `master` requires full CI because a release depends on its successful push run.
+Scheduled and manually dispatched runs and unknown or empty comparisons also use full CI.
+The required `ci-gate` rejects failed, cancelled, missing or unexpectedly skipped jobs.
 
 Full CI retains separate platform runs, the PDF review matrix, JavaScript/browser tests,
 packaging checks and dependency audits. The local Python command does not replace those gates
@@ -102,9 +145,11 @@ or reproduce another operating system.
 Dependency audits cover the locked runtime, development, and build packages and fail on any known
 vulnerability. The Python audit reads a fully resolved, hashed uv export without installing it
 again. Dependabot updates `uv.lock` and groups security fixes separately from routine updates.
-The full unit, UI, rendering and integration suites run on macOS and Windows with Python 3.11,
-and on Linux with Python 3.14. The Linux run collects application and document-inspector coverage
-together, then checks them separately against the 85% and 45% thresholds. Python 3.14 lets coverage
+Code pull requests run every unit, integration, UI and rendering test on Linux with Python 3.14.
+Pushes to master, scheduled runs and manual runs also exercise these suites on macOS and Windows
+with Python 3.11. The Linux run collects application and document-inspector coverage
+together, then checks the application, the terminal app and the document inspector separately
+against their thresholds (85%, 85% and 45%). Python 3.14 lets coverage
 use `sys.monitoring` for both lines and branches. Reporting does not rerun tests.
 Python lint, formatting, type checking, and spelling share one CI job with separate result steps.
 Each platform, E2E, and terminal snapshot run reports its 30 slowest tests and uploads JUnit
@@ -113,21 +158,23 @@ Job summaries group test time by subsystem and list the slowest cases. These tot
 and teardown and are summed across workers, so they can exceed elapsed time. To read a downloaded
 JUnit report locally, run `uv run python scripts/summarize_test_timings.py <report-directory>`.
 
+For a quick unit pass, run `uv run --locked --extra dev python -m tooling.check_tests fast`.
+It skips cases marked `slow`, including expensive desk, document, scanning and encryption tests.
+Use a targeted selection when editing those paths. The `core` group runs every unit and integration
+test, including all slow cases.
+
 Choose the smallest suite that exercises the change:
 
 | Directory | What it tests |
 | --- | --- |
-| `tests/unit` | Core rules, parsers, crypto and individual services |
-| `tests/ui/components` | Controls and dialogs using production styles |
-| `tests/ui/workflows` | Navigation, editing, review and execution wiring in the full app |
+| `tests/unit` | Core rules, parsers, crypto, services and desk components |
+| `tests/ui/desk` | The terminal app: screens, controls and dialogs |
 | `tests/rendering` | PDF generation, layout, printed content and scan validation |
 | `tests/integration` | Backup/recovery workflows and Python/browser integration |
 | `tests/e2e` | Command-line round trips and frozen released-backup compatibility |
 | `tests/visual` | Terminal screenshots and responsive layout checks |
 
-Keep a control's behavior matrix in a small component app. Use `WidgetApp` from
-`tests/support/widgets.py` when it needs Ethernity's themes, styles and breakpoints. Full workflow
-tests should cover the control's connection to task state. Shared render cases must retain their
+Shared render cases must retain their
 content, geometry, decoding and appearance checks; tests that damage a PDF need private copies.
 
 Tests should fail when the behavior they protect breaks. Check output content, state changes,
@@ -138,69 +185,49 @@ Released-backup fixtures must remain unchanged.
 For a quick check of native paths, file publication, worker limits, and UI event handling, run:
 
 ```sh
-uv run pytest tests/unit tests/ui tests/rendering tests/integration -m portability -q
+uv run --locked --extra dev python -m tooling.check_tests portability
 ```
 
-CI runs this selection separately on Linux with Python 3.11 to check the minimum supported Python
-version there. Windows and macOS run these tests as part of their full Python 3.11 suites.
-Mark a test `portability` when it covers a platform boundary or an asynchronous UI regression and
-is fast enough for this check.
+Code pull requests run this selection on Linux, macOS and Windows with Python 3.11. Other full
+runs use the selection on Linux to check the minimum supported Python version. On macOS and
+Windows the full groups already exercise these tests on 3.11. Mark a test `portability` when it
+covers a platform boundary or an asynchronous UI regression and is fast enough for this check.
+For repeated desk flows keep one representative journey here. Run every variation in the
+regular groups.
 
-UI tests use `run_app_test` from `tests/support/app.py`. It drains event chains, waits for layout
-and animations, and finishes each key before sending the next. This avoids relying on CPU-idle
-timing, which differs between platforms. Ordinary keys use Textual's public `simulate_key()` API;
-keys that need character normalization and explicit `wait:` commands use the native Pilot.
-Both paths finish through the same message and render checks. Tests for rapid input should send
-actions without an intervening pause, as the navigation regression does.
-`press()` already settles each key, so an immediate extra `pause()` is unnecessary. The helper
-waits for in-flight handlers and deferred layout callbacks, and interrupts its wait when the app
-fails. It tracks handler dispatch and completion through Textual's test hook and message signals.
-Only new or active message queues receive synchronization callbacks; hidden widgets with unfinished
-work still participate. Resizing waits for the screen's resize handler and the child updates it
-produces, since the requested size changes before layout catches up. Timer-driven resize and button feedback
-waits resume on UI activity and recheck timer state without repeatedly draining every widget.
-Do not replace these guarantees with fixed sleeps.
+Place unit tests under the package they exercise, for example `tests/unit/jobs/add_files/`.
+Desk unit tests live in `tests/unit/app/`. Use `tests/ui/desk/` for interactions with mounted
+screens and widgets. A focused pass can combine directories from both groups.
 
-CI divides the UI suite into two jobs on each platform using `pytest-split`. Every test runs
-once per platform; both Linux jobs contribute to the same coverage gates. The timings in
-`tests/ui/durations.json` balance the jobs, not decide which tests run. New tests receive an
-average duration until the timings are refreshed.
+Use ordinary `async def test_...` functions for async tests. pytest-asyncio manages each test's
+event loop. Keep actions and assertions together in the test. Use a fixture or an async context
+manager for setup and cleanup that multiple tests share. Keep helpers independent of the suites
+that use them. Avoid circular imports.
 
-To reproduce one group locally, use `ui-1` or `ui-2`:
-
-```sh
-uv run --locked --extra dev python -m tooling.check_tests ui-1
-```
-
-Refresh the scheduling weights with a successful full UI run:
-
-```sh
-uv run pytest tests/ui --store-durations --clean-durations \
-  --durations-path tests/ui/durations.json
-```
-
-For background workers and future timers, use the bounded waits in `tests/support/pilot.py`.
+Run all desk tests with the `ui` group. Use the driver in `tests/support/desk.py` and wait for
+observable events instead of sleeping for a fixed time.
+For background workers, use the bounded wait `Desk.until` in `tests/support/desk.py`.
 Wait for the state change the test needs, such as a completed worker. Use the `set_home` fixture
-for home-directory overrides; unittest-based tests use `tests.support.environment.home_environment`.
-Navigation awaits workspace mounting. Widgets are created on first use and retained when switching
-tasks, so tests must open a workspace before querying its controls.
+for home-directory overrides; unittest-based tests use `tests.support.commands.home_environment`.
 
 Layout suites can opt into `reuse_qr_images` to reuse identical payload/configuration images.
 `rendered_sample` supplies a private copy of a shared sample PDF for output-validation tests.
 Keep the image cache out of codec tests. Tests that alter the renderer must render a fresh PDF
-instead of using `rendered_sample`. Decoding, appearance, and content assertions still run on
-every output. PDF appearance validation stays in a fresh, resource-limited process; its imports
-must not load the renderer or configuration editor.
+instead of using `rendered_sample`. Check geometry on the layout plan and use `printed_pages`
+for painted text and placement. Keep whole-page decoding and pixel checks for supported
+documents, capacity limits and physical output failures. PDF appearance validation stays
+in a fresh, resource-limited process. Its imports must not load the renderer or configuration editor.
 
-Golden and visual suites can run in two worker processes:
+Run the golden and visual suites in parallel workers with these commands.
 
 ```sh
 uv run --locked --extra dev python -m tooling.check_tests e2e
 uv run --locked --extra dev python -m tooling.check_tests visual
 ```
 
-Keep `--dist loadfile` for E2E tests so each frozen-profile class retains its shared setup and
-scan cache. Both commands run every test with the same assertions and baselines as a serial run.
+Rendering and E2E use `--dist loadgroup` to share sample PDFs by design and replacement
+sheets by issued set. Use the public jobs for format matrices and real subprocesses for
+command behavior and representative complete journeys.
 The worker count is bounded because recovery uses substantial memory. Use `-n 0` for a serial run.
 
 Repository hooks are available with `uv run pre-commit run --all-files`. Commit hooks include
@@ -211,9 +238,9 @@ To run the full Python check automatically before each push, install the optiona
 uv run pre-commit install --hook-type pre-push
 ```
 
-The full check writes separate JUnit reports and coverage data under `test-results/`. A failed
-suite or coverage gate makes the command fail. Other suites still run so one failure does not
-hide the remaining results.
+The full check writes separate JUnit reports, coverage inputs and a JSON report for each coverage
+gate under `test-results/`. A failed suite or coverage gate makes the command fail. Other suites
+still run so one failure does not hide the remaining results.
 
 ### Python readability
 
@@ -258,14 +285,14 @@ For PDF layout changes, run:
 
 ```sh
 uv run python scripts/render_visual_baselines.py --output-dir ./tmp/render-review --rasterize never
-uv run pytest tests/rendering/test_render_visual_baselines.py -n 2 -v
+uv run pytest tests/rendering/test_original_render_designs.py tests/rendering/test_render_visual_baselines.py -n 2 -v
 ```
 
 Inspect the generated PDFs. For terminal layout changes, run `uv run pytest tests/visual -n 2 -v` and
 follow the [visual review workflow](tests/visual/README.md#review-workflow). Update visual baselines
-only after reviewing the intended change. The `render-visual` CI job checks the PDF review matrix
-and terminal snapshots against the reviewed baselines. PDF rendering tests run in the platform suites;
-the Linux job installs Poppler so tests that scan composited PDF pages cannot skip for its absence.
+only after reviewing the intended change. The `render-visual` CI job checks terminal snapshots.
+The rendering suite checks the PDF matrix and compares approved artwork on the same prints.
+The Linux job installs Poppler and requires scans of the composited pages.
 Python/browser interoperability tests also run in the platform suites. The `kit-verify` job runs
 the JavaScript tests and generated-bundle browser checks.
 
@@ -291,7 +318,7 @@ Keep examples aligned with the app and commands. Each document has a different p
 | Installation or first use | [README](README.md) |
 | Command procedures | [Advanced operations](docs/advanced_operations.md) |
 | Encoded data or decoder rules | [Format specification](docs/format.md) |
-| Update output, recovery, replacement sheets, or Rebuild requirements | [Update and recovery rules](docs/extension_publication_rules.md) |
+| Update output, recovery, replacement shards, or Rebuild requirements | [Update and recovery rules](docs/extension_publication_rules.md) |
 | Reasons for a design choice | [Design decisions](docs/format_rationale.md) |
 | Reader or writer compatibility | [Compatibility history](docs/format_history.md) |
 | Distributed files or release verification | [Release files](docs/release_files.md) |

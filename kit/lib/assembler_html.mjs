@@ -13,10 +13,10 @@ export async function buildAssemblerTemplate() {
   });
   const loader = await minify(`(${openAssembler.toString()})()`);
   const payload = gzipSync(result.code, { level: 9 }).toString("base64");
-  return `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Assemble recovery kit</title><style>body{font:16px/1.5 system-ui;max-width:42rem;margin:2rem auto;padding:0 1rem}textarea{box-sizing:border-box;width:100%;height:8rem}button,input{font:inherit}button{padding:.5rem 1rem}#notice{color:#963e19}</style><h1>Assemble recovery kit</h1><p>Paste scans from QR 3 onwards, in any order. Duplicates are ignored.</p><label for=scans>Scanned text</label><textarea id=scans spellcheck=false></textarea><p><button id=add disabled>Add scans</button> <button id=save disabled>Save recovery kit</button></p><label>Import text files <input id=file type=file multiple accept=".txt,text/plain"></label><p id=status role=status>Opening assembly page...</p><p id=notice role=alert></p><script>globalThis.K=__KIT_CONFIG__;${loader.code}</script><textarea hidden id=code>${payload}`;
+  return `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Assemble recovery kit</title><style>body{font:16px/1.5 system-ui;max-width:42rem;margin:2rem auto;padding:0 1rem}textarea{box-sizing:border-box;width:100%;height:8rem}button,input{font:inherit}button{padding:.5rem 1rem}#notice{color:#963e19}</style><h1>Assemble recovery kit</h1><p>Paste scans from QR 3 onwards, in any order. Any two can be missing.</p><label for=scans>Scanned text</label><textarea id=scans spellcheck=false></textarea><p><button id=add disabled>Add scans</button> <button id=save disabled>Save recovery kit</button></p><label>Import text files <input id=file type=file multiple accept=".txt,text/plain"></label><p id=status role=status>Opening assembly page...</p><p id=notice role=alert></p><script>globalThis.K=__KIT_CONFIG__;${loader.code}</script><textarea hidden id=code>${payload}`;
 }
 
-// Serialized into QR 1. QR 2 contains the compressed assembler source.
+// Serialized into START 01, before the compressed assembler source, which goes on in START 02.
 function openAssembler() {
   addEventListener("load", async () => {
     try {

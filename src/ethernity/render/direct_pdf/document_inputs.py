@@ -6,20 +6,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
-from ethernity.encoding.framing import encode_frame
 from ethernity.qr.codec import QrConfig, qr_bytes
 from ethernity.render.copy_catalog import build_copy_bundle, build_instruction_copy
 from ethernity.render.design_style import DesignCapabilities, load_design_style
-from ethernity.render.direct_pdf.page_geometry import resolve_page_geometry
 from ethernity.render.direct_pdf.shard_frame_consistency import validate_shard_frame_consistency
 from ethernity.render.doc_types import (
     DOC_TYPE_KIT_INDEX,
     DOC_TYPE_RECOVERY,
 )
-from ethernity.render.types import (
-    DocumentOrigin,
-    RenderInputs,
-)
+from ethernity.render.types import CodeLabel, DocumentOrigin, RenderInputs, ShardPosition
 from ethernity.version import get_ethernity_version
 
 
@@ -34,9 +29,8 @@ class DocumentRenderContext:
     instructions_label: str
     instruction_lines: tuple[str, ...]
     footer_left: str
-    footer_right: str
     origin: DocumentOrigin
-    values: dict[str, object]
+    shard: ShardPosition | None
     capabilities: DesignCapabilities
 
     def document_id_label(self, default: str = "Document ID") -> str:
@@ -52,10 +46,11 @@ class QrPayloadItem:
     payload_index: int
     payload: bytes | str
     image: bytes
+    label: CodeLabel | None = None
 
     @property
     def label_index(self) -> int:
-        return self.payload_index + 1
+        return self.payload_index + 1 if self.label is None else self.label.number
 
 
 def build_document_render_context(inputs: RenderInputs, *, doc_type: str) -> DocumentRenderContext:
@@ -66,10 +61,18 @@ def build_document_render_context(inputs: RenderInputs, *, doc_type: str) -> Doc
     doc_id = resolve_doc_id(inputs, base_context)
     base_context["doc_id"] = doc_id
     base_context["origin"] = origin_payload(inputs.origin)
-    page = resolve_page_geometry(inputs)
-    base_context["paper_size"] = page.paper_size
-    copy = build_copy_bundle(doc_type=doc_type, context=base_context)
-    instructions = build_instruction_copy(doc_type=doc_type, context=base_context)
+    copy = build_copy_bundle(
+        doc_type=doc_type,
+        context=base_context,
+        shard=inputs.shard,
+        recovery_meta=inputs.recovery_meta,
+    )
+    instructions = build_instruction_copy(
+        doc_type=doc_type,
+        context=base_context,
+        shard=inputs.shard,
+        recovery_meta=inputs.recovery_meta,
+    )
     return DocumentRenderContext(
         doc_type=doc_type,
         doc_id=doc_id,
@@ -78,19 +81,13 @@ def build_document_render_context(inputs: RenderInputs, *, doc_type: str) -> Doc
         instructions_label=instructions.label,
         instruction_lines=instructions.lines,
         footer_left=generator_label(get_ethernity_version()),
-        footer_right=str(copy.get("footer_guidance") or ""),
         origin=inputs.origin,
-        values=base_context,
+        shard=inputs.shard,
         capabilities=load_design_style(inputs.design_name).capabilities,
     )
 
 
-def validate_qr_inputs(
-    inputs: RenderInputs,
-    *,
-    expected_doc_type: str,
-    supported_paper_sizes: frozenset[str] | None = None,
-) -> None:
+def validate_qr_inputs(inputs: RenderInputs, *, expected_doc_type: str) -> None:
     """Validate QR-only document inputs."""
 
     if inputs.doc_type.strip().lower() != expected_doc_type:
@@ -101,14 +98,10 @@ def validate_qr_inputs(
         raise ValueError("direct PDF QR renderer does not render fallback text")
     if not inputs.frames:
         raise ValueError("frames cannot be empty for direct PDF QR rendering")
-    _validate_paper_and_png(inputs, supported_paper_sizes=supported_paper_sizes)
+    _validate_png(inputs)
 
 
-def validate_recovery_inputs(
-    inputs: RenderInputs,
-    *,
-    supported_paper_sizes: frozenset[str] | None = None,
-) -> None:
+def validate_recovery_inputs(inputs: RenderInputs) -> None:
     """Validate recovery-document inputs."""
 
     if inputs.doc_type.strip().lower() != DOC_TYPE_RECOVERY:
@@ -119,15 +112,9 @@ def validate_recovery_inputs(
         raise ValueError("recovery_meta is required for direct PDF recovery rendering")
     if not inputs.fallback_sections:
         raise ValueError("fallback_sections are required for direct PDF recovery rendering")
-    resolve_page_geometry(inputs, supported_paper_sizes=supported_paper_sizes)
 
 
-def validate_single_qr_fallback_inputs(
-    inputs: RenderInputs,
-    *,
-    expected_doc_type: str,
-    supported_paper_sizes: frozenset[str] | None = None,
-) -> None:
+def validate_single_qr_fallback_inputs(inputs: RenderInputs, *, expected_doc_type: str) -> None:
     """Validate single-QR plus fallback document inputs."""
 
     if inputs.doc_type.strip().lower() != expected_doc_type:
@@ -138,7 +125,7 @@ def validate_single_qr_fallback_inputs(
         inputs,
         renderer_label="direct PDF shard renderer",
     )
-    _validate_paper_and_png(inputs, supported_paper_sizes=supported_paper_sizes)
+    _validate_png(inputs)
 
 
 def validate_kit_index_inputs(inputs: RenderInputs) -> None:
@@ -150,17 +137,11 @@ def validate_kit_index_inputs(inputs: RenderInputs) -> None:
         raise ValueError("direct PDF kit-index renderer does not render QR or fallback text")
     if inputs.frames:
         raise ValueError("direct PDF kit-index renderer expects no frames")
-    resolve_page_geometry(inputs)
 
 
-def _validate_paper_and_png(
-    inputs: RenderInputs,
-    *,
-    supported_paper_sizes: frozenset[str] | None = None,
-) -> None:
-    """Validate shared renderer page and QR image constraints."""
+def _validate_png(inputs: RenderInputs) -> None:
+    """Refuse QR images that are not PNG."""
 
-    resolve_page_geometry(inputs, supported_paper_sizes=supported_paper_sizes)
     qr_config = inputs.qr_config or QrConfig()
     qr_kind = str(qr_config.kind or "png").strip().lower()
     if qr_kind != "png":
@@ -170,10 +151,7 @@ def _validate_paper_and_png(
 def resolved_qr_payloads(inputs: RenderInputs) -> tuple[bytes | str, ...]:
     """Resolve QR payloads from explicit payload inputs or encoded frames."""
 
-    if inputs.qr_payloads is not None:
-        payloads = tuple(inputs.qr_payloads)
-    else:
-        payloads = tuple(encode_frame(frame) for frame in inputs.frames)
+    payloads = inputs.encoded_payloads()
     if len(payloads) != len(inputs.frames):
         raise ValueError("qr_payloads length must match frames")
     return payloads
@@ -182,10 +160,7 @@ def resolved_qr_payloads(inputs: RenderInputs) -> tuple[bytes | str, ...]:
 def resolved_single_qr_payload(inputs: RenderInputs) -> bytes | str:
     """Resolve the only QR payload for single-payload documents."""
 
-    if inputs.qr_payloads is not None:
-        payloads = tuple(inputs.qr_payloads)
-    else:
-        payloads = (encode_frame(inputs.frames[0]),)
+    payloads = inputs.encoded_payloads()
     if len(payloads) != 1:
         raise ValueError("direct PDF shard renderer requires exactly one QR payload")
     return payloads[0]
@@ -194,17 +169,24 @@ def resolved_single_qr_payload(inputs: RenderInputs) -> bytes | str:
 def qr_payload_items(
     payloads: Sequence[bytes | str],
     *,
-    config: QrConfig,
+    configs: Sequence[QrConfig],
+    labels: Sequence[CodeLabel] | None = None,
 ) -> tuple[QrPayloadItem, ...]:
-    """Build QR payload items with pre-rendered PNG images."""
+    """Build QR payload items with pre-rendered PNG images, each with its own QR settings."""
+
+    if len(configs) != len(payloads):
+        raise ValueError("qr_configs length must match QR payloads")
+    if labels is not None and len(labels) != len(payloads):
+        raise ValueError("code_labels length must match QR payloads")
 
     return tuple(
         QrPayloadItem(
             payload_index=index,
             payload=payload,
             image=qr_image(payload, config=config),
+            label=None if labels is None else labels[index],
         )
-        for index, payload in enumerate(payloads)
+        for index, (payload, config) in enumerate(zip(payloads, configs, strict=True))
     )
 
 

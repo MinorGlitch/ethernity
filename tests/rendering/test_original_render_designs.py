@@ -1,44 +1,215 @@
-"""Preserve original artwork except for explicitly revised design cases."""
+"""Check each supported PDF once against its layout, print standards and approved artwork."""
 
 import json
+import os
+import re
+import shutil
+import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pypdfium2 as pdfium
 import pytest
 from PIL import Image, ImageChops
-from scripts.render_visual_baselines import VisualBaselineCase, build_sample_inputs
+from pypdf import PdfReader
+from scripts import render_visual_baselines as baselines
 
-from ethernity.render.backend_dispatch import render_frames_to_pdf
+from ethernity.encoding.fallback_text import split_fallback_line_label
+from ethernity.render.validation import validate_rendered_pdf_document
+from tests.support.documents import assert_page_roles, bounds_and_paint_faults
+from tests.support.samples import A4, A5, PAPERS, SHARD_KINDS, TYPED_KINDS, every_document
 
-pytestmark = pytest.mark.usefixtures("reuse_qr_images")
+SAMPLES = baselines.discover_design_cases()
 
-REFERENCE = Path(__file__).parents[1] / "fixtures" / "render" / "original-designs"
+# Every original A4 reference has been superseded. The originals remain historical fixtures.
+REFERENCE = Path(__file__).parents[1] / "fixtures" / "render" / "revised-designs"
 MANIFEST = json.loads((REFERENCE / "manifest.json").read_text())
-REVISED = REFERENCE.parent / "revised-designs"
-REVISIONS = json.loads((REVISED / "manifest.json").read_text())
-CASES = {
-    f"{case}-{MANIFEST['paper']}": (REFERENCE, case, page_count, MANIFEST["scale"])
-    for case, page_count in MANIFEST["cases"].items()
-}
-CASES.update(
-    {
-        case: (REVISED, case, page_count, REVISIONS["scale"])
-        for case, page_count in REVISIONS["cases"].items()
+CASES = MANIFEST["cases"]
+
+
+def test_every_design_document_and_paper_is_checked():
+    registered = {(c.design, c.doc_type, c.paper_size) for c in SAMPLES}
+    expected = {
+        (d, k, p.name) for d, k, p in (case.values for case in every_document(papers=PAPERS))
     }
+    assert registered == expected
+    assert len(registered) == len(SAMPLES)
+    # Every design has approved A4 artwork. These three have references on every paper.
+    assert CASES.keys() == {
+        f"{design}-{kind}-{paper}"
+        for design, kind, paper in expected
+        if paper == "A4" or design in ("archive", "ledger", "maritime")
+    }
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(case, marks=pytest.mark.xdist_group(case.design), id=case.case_id)
+        for case in SAMPLES
+    ],
 )
+def test_supported_document(tmp_path, printed_sample, case):
+    design, kind, paper = case.design, case.doc_type, case.paper_size
+    sample = printed_sample(design, kind, paper)
+
+    def use_sample(inputs):
+        # The baseline script reads the same PDF whose measured layout we inspect.
+        assert inputs == replace(sample.inputs, output_path=inputs.output_path)
+        return sample.copy_to(inputs.output_path)
+
+    strict = bool(shutil.which("pdftoppm") or (sys.platform == "linux" and os.getenv("CI")))
+    report = baselines.render_visual_baselines(
+        tmp_path,
+        cases=(case,),
+        renderer=use_sample,
+        rasterize="never",
+        strict_external_tools=strict,
+    )
+    (checked,) = report.cases
+    (rendered,) = checked.renders
+
+    layout = sample.result.layout_report
+    assert layout is not None
+    assert bounds_and_paint_faults(layout) == []
+    validate_rendered_pdf_document(
+        inputs=sample.inputs, result=sample.result, document_label=case.case_id
+    )
+    _brings_its_fonts(sample.path)
+    _assert_design_details(case, sample, rendered)
+    if kind in ("recovery", "kit_index"):
+        assert rendered.expected_qr_count == 0
+        if sample.inputs.page_size in (A4, A5):
+            assert_page_roles(sample.inputs, layout)
+    if kind == "recovery":
+        assert sample.result.fallback_summary.consumed_section_count == 2
+    if kind == "kit":
+        _assert_kit_guide(sample)
+    if kind in TYPED_KINDS:
+        assert rendered.minimum_manual_fallback_line_number_font_size_pt is not None
+        if paper == "A4":
+            _assert_copy_order(sample)
+
+    reference = f"{design}-{kind}-{paper}"
+    if reference in CASES:
+        _assert_artwork(tmp_path, sample.path, reference)
 
 
-@pytest.mark.parametrize("case", CASES)
-def test_original_artwork_is_preserved(tmp_path, case):
-    design, kind, paper = case.split("-")
-    reference_root, stem, page_count, scale = CASES[case]
-    inputs = build_sample_inputs(VisualBaselineCase(design, kind, paper), tmp_path / "document.pdf")
-    render_frames_to_pdf(inputs)
+def _assert_design_details(case, sample, rendered):
+    design, kind, paper = case.design, case.doc_type, case.paper_size
+    if (design, kind, paper) == ("sentinel", "main", "A4"):
+        # Four QR slots on page one, nine on each continuation.
+        labels = [re.findall(r"\bSEGMENT (\d+)\b", text.upper()) for text in sample.texts]
+        assert [len(page) for page in labels] == [4, 9, 7]
+        assert [int(label) for page in labels for label in page] == list(range(1, 21))
+    if design == "archive" and paper == "A5":
+        stamp = sample.inputs.context["created_timestamp_utc"]
+        assert all(text.count(stamp) == (kind != "kit") for text in sample.texts)
+    if design in ("archive", "ledger", "maritime"):
+        _assert_instructions(design, kind, paper, sample.texts)
+    if design in ("ledger", "maritime"):
+        if kind in ("main", "kit"):
+            assert rendered.minimum_qr_image_size_mm >= (59 if paper == "A5" else 48)
+        if paper == "A5" and kind != "kit":
+            for page in sample.result.layout_report.pages:
+                _assert_header_clearance(page)
+
+
+def _assert_instructions(design, kind, paper, texts):
+    if kind == "main":
+        first = " ".join(texts[0].split())
+        assert "Scan every QR code" in first
+        assert "type every line of the recovery document" in first
+        assert all("Scan every QR code" not in " ".join(text.split()) for text in texts[1:])
+    if kind in SHARD_KINDS:
+        (sheet,) = texts
+        text = " ".join(sheet.split())
+        assert "SHARD PAYLOAD" in text
+        if design == "archive":
+            assert "Shard 1 of 3" not in text and "Signing key shard 1 of 3" not in text
+            assert "RAW TEXT FALLBACK" not in text and "MANUAL FALLBACK" not in text
+            assert "This shard alone cannot recover" in text
+        if design != "archive" or paper == "A5":
+            assert text.count("PAGE 1 / 1") == 1
+            assert "1 / 3" in text
+
+
+def _assert_kit_guide(sample):
+    """Read the reconstruction steps from the last page independently of the copy catalog."""
+    guide = " ".join(sample.texts[-1].split())
+    assert "REBUILD THE RECOVERY KIT" in guide
+    assert "START 01, then START 02" in guide
+    assert "one plain-text file." in guide
+    assert "Save as start.html and open it in a browser." in guide
+    assert "Paste the other codes into the page in any order." in guide
+    assert "Save recovery kit" in guide and "downloaded HTML" in guide
+    assert "One or two codes will not scan: leave them out. The spares replace them." in guide
+    assert not any(
+        c.component_type == "image" for c in sample.result.layout_report.pages[-1].components
+    )
+    if sample.inputs.page_size != A5:
+        assert "Disconnect before adding your backup and recovery secrets." in guide
+        assert "Startup fails: use the START COPY codes." in guide
+    if sample.inputs.design_name in ("archive", "ledger", "maritime"):
+        assert "Disconnect before entering recovery secrets." in guide
+        assert "Keep the printed kit in case the digital copy is lost." in guide
+        for text in sample.texts:
+            assert sample.inputs.context["doc_id"] not in text and "CREATED" not in text.upper()
+            assert len(re.findall(r"\bPAGE \d+ / \d+\b", text.upper())) == 1
+
+
+def _assert_header_clearance(page):
+    """A value touching its label or the border of its box looks cut off."""
+    parts = {part.component_id: part for part in page.components}
+    values = 0
+    for key, value in parts.items():
+        if "-meta-value-" not in key:
+            continue
+        box = parts.get(key.replace("-meta-value-", "-meta-rule-"))
+        if box is None:
+            continue
+        label = parts[key.replace("-meta-value-", "-meta-label-")]
+        assert box.rect.right_mm - value.used_rect.right_mm >= 0.75
+        assert value.used_rect.x_mm - label.used_rect.right_mm >= 0.75
+        assert value.font_size_pt >= 6.5
+        values += 1
+    assert values >= 2
+
+
+def _brings_its_fonts(path):
+    """Every page has fonts, and the file of each one is in the PDF."""
+    for page in PdfReader(path).pages:
+        fonts = page["/Resources"]["/Font"]
+        assert fonts
+        for reference in fonts.values():
+            font = reference.get_object()
+            assert font["/Subtype"] == "/Type0", font["/BaseFont"]
+            descriptor = font["/DescendantFonts"][0].get_object()["/FontDescriptor"]
+            assert descriptor["/FontFile2"].get_data(), font["/BaseFont"]
+
+
+def _assert_copy_order(sample):
+    inputs, result = sample.inputs, sample.result
+    expected = [
+        line.replace(" ", "")
+        for line in result.document_summary.fallback_summary.emitted_fallback_lines
+    ]
     with pdfium.PdfDocument(str(inputs.output_path)) as pdf:
-        assert len(pdf) == page_count
+        copied = [
+            line for page in pdf for line in page.get_textpage().get_text_range().splitlines()
+        ]
+    payloads = [split_fallback_line_label(line)[1] for line in copied]
+    normalized = [re.sub(r"[\s\ue000-\uf8ff]", "", payload) for payload in payloads]
+    lines = set(expected)
+    assert [line for line in normalized if line in lines] == expected
+
+
+def _assert_artwork(tmp_path, path, case):
+    with pdfium.PdfDocument(str(path)) as pdf:
+        assert len(pdf) == CASES[case]
         for index, page in enumerate(pdf, 1):
-            actual = page.render(scale=scale).to_pil().convert("RGB")
-            with Image.open(reference_root / f"{stem}-{index}.webp") as reference:
+            actual = page.render(scale=MANIFEST["scale"]).to_pil().convert("RGB")
+            with Image.open(REFERENCE / f"{case}-{index}.webp") as reference:
                 assert actual.size == reference.size
                 diff = ImageChops.difference(actual, reference.convert("RGB"))
             channels = diff.split()

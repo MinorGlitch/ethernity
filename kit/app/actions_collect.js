@@ -19,15 +19,10 @@ import { clearRecoveryResult, dispatchPatch } from "./state_actions.js";
 import { cancelActiveDecryptWork } from "./actions_recover.js";
 import { updateAuthStatus } from "./auth.js";
 import { syncCollectedCiphertext } from "./frames_cipher.js";
-import {
-  parseAutoPayload,
-  parseAutoShard,
-  parseScannedPayload,
-  parseScannedShard,
-} from "./frames_parse.js";
+import { parsePages, parseScannedPage } from "./frames_parse.js";
 import { verifyCollectedShardSignatures } from "./shard_auth.js";
 import { autoRecoverShardSecret } from "./shards.js";
-import { cloneState, setStatus, bumpError } from "./state/initial.js";
+import { bumpError, cloneState, setStatus } from "./state/initial.js";
 import { documentCounts } from "./documents/store.js";
 import { shardCounts } from "./shard_store.js";
 
@@ -35,42 +30,28 @@ let collectionQueue = Promise.resolve();
 
 const RECOVERY_INPUT_FIELDS = new Set([
   "payloadText",
-  "shardPayloadText",
   "agePassphrase",
   "extensionTargetText",
   "expectedHeadDocHashText",
   "freshnessUnknownAcknowledged",
 ]);
 
-const BACKUP_COLLECTION = {
-  text: "payloadText",
-  busy: "isAddingFrames",
-  request: "frameRequestId",
-  status: "frameStatus",
-  error: "errors",
-  counts: documentCounts,
-  parse: parseAutoPayload,
-  scan: parseScannedPayload,
-  issues: ["errors", "conflicts", "ignored", "authErrors", "authConflicts"],
-};
-const SHARD_COLLECTION = {
-  text: "shardPayloadText",
-  busy: "isAddingShards",
-  request: "shardRequestId",
-  status: "shardStatus",
-  error: "shardErrors",
-  counts: shardCounts,
-  parse: parseAutoShard,
-  scan: parseScannedShard,
-  issues: ["errors", "conflicts"],
-};
+const ISSUES = ["errors", "shardErrors", "conflicts", "authErrors", "authConflicts"];
 
-function collectionStatus(collection, added, failed, counts, before, scanned) {
-  const shard = collection === SHARD_COLLECTION;
-  const item = shard ? "recovery sheet" : "backup part";
-  // AUTH copies count as parsed input, but do not add a new backup part.
-  const newParts = added - ((counts.authDuplicates ?? 0) - (before.authDuplicates ?? 0));
-  const lines = newParts > 0 ? [`Added ${newParts} ${item}${newParts === 1 ? "" : "s"}.`] : [];
+function pageCounts(state) {
+  const pages = documentCounts(state);
+  const sheets = shardCounts(state);
+  return {
+    ...pages,
+    shardErrors: sheets.errors,
+    conflicts: pages.conflicts + sheets.conflicts,
+    duplicates: pages.duplicates + sheets.duplicates + pages.authDuplicates,
+  };
+}
+
+function collectionStatus(added, failed, counts, before) {
+  const parts = added - (counts.authDuplicates - before.authDuplicates);
+  const lines = parts > 0 ? [`Added ${parts} ${parts === 1 ? "part" : "parts"}.`] : [];
   let type = "";
   if (counts.conflicts || counts.authConflicts) {
     lines.push(
@@ -84,83 +65,65 @@ function collectionStatus(collection, added, failed, counts, before, scanned) {
     type = "error";
   } else if (failed) {
     lines.push(
-      scanned
-        ? `This QR code could not be read as ${shard ? "a recovery sheet" : "backup data"}. Try scanning it again or paste the text from the page.`
-        : `Some text could not be read. Copy the complete ${shard ? "recovery sheet" : "backup"} text and try again.`,
+      "Some of this could not be read. Try again, one page at a time, with all of its text.",
     );
     type = "error";
-  } else if (counts.ignored > before.ignored) {
-    lines.push("This QR code is not backup data. Use the codes from your backup pages.");
-    type = "warn";
   }
   if (!lines.length) {
-    const duplicates =
-      counts.duplicates -
-      before.duplicates +
-      ((counts.authDuplicates ?? 0) - (before.authDuplicates ?? 0));
     lines.push(
-      duplicates > 0
-        ? "Already added. Continue with the next page or QR code."
-        : `Paste the ${shard ? "recovery sheet" : "backup"} text first.`,
+      counts.duplicates > before.duplicates
+        ? "Already added. Continue with the next page."
+        : "Paste the text from a page first.",
     );
   }
   return { lines, type };
 }
 
-async function collect(dispatch, getState, collection, scanned) {
-  if (getState()[collection.busy]) return;
+export async function addPages(dispatch, getState, scanned) {
+  // The Add button waits for the previous text. A scan must never be dropped.
+  if (scanned === undefined && getState().isAddingFrames) return;
   const parsed = cloneState(getState());
-  const before = collection.counts(parsed);
-  const fromScan = scanned !== undefined;
-  const { added, failed } = fromScan
-    ? { added: collection.scan(parsed, scanned), failed: false }
-    : parseTextWithErrors(parsed, parsed[collection.text], collection.parse, collection.error);
-  const counts = collection.counts(parsed);
-  const hasIssues = collection.issues.some((key) => counts[key] !== before[key]);
+  const before = pageCounts(parsed);
+  const { added, failed } =
+    scanned === undefined
+      ? parseTextWithErrors(parsed, parsed.payloadText)
+      : { added: parseScannedPage(parsed, scanned), failed: false };
+  const counts = pageCounts(parsed);
+  const hasIssues = ISSUES.some((key) => counts[key] !== before[key]);
   if (added > 0 || failed || hasIssues) {
     cancelRecoveryDecrypt(parsed);
     clearRecoveryResult(parsed);
   }
-  if (added > 0 && !hasIssues) parsed[collection.text] = "";
-  parsed[collection.busy] = true;
+  if (added > 0 && !hasIssues) parsed.payloadText = "";
+  parsed.isAddingFrames = true;
   const requestId = parsed.revision + 1;
-  parsed[collection.request] = requestId;
-  const status = collectionStatus(
-    collection,
-    added,
-    failed || counts.errors > before.errors,
-    counts,
-    before,
-    fromScan,
-  );
-  setStatus(parsed, collection.status, status.lines, status.type);
+  parsed.frameRequestId = requestId;
+  const status = collectionStatus(added, failed || hasIssues, counts, before);
+  setStatus(parsed, "frameStatus", status.lines, status.type);
   dispatchPatch(dispatch, getState, parsed);
   // Collection verification owns the document and shard records. A later collection
   // verifies the latest records, so an older snapshot never needs to be merged into it.
-  const run = collectionQueue.then(() =>
-    finishCollection(dispatch, getState, collection, requestId, status),
-  );
+  const run = collectionQueue.then(() => finishCollection(dispatch, getState, requestId));
   collectionQueue = run.catch(() => {});
   try {
     await run;
   } finally {
-    if (getState()[collection.request] === requestId) {
-      dispatchPatch(dispatch, getState, { [collection.busy]: false });
+    if (getState().frameRequestId === requestId) {
+      dispatchPatch(dispatch, getState, { isAddingFrames: false });
     }
   }
 }
 
-async function finishCollection(dispatch, getState, collection, requestId, status) {
+async function finishCollection(dispatch, getState, requestId) {
   const base = getState();
-  if (base[collection.request] !== requestId) return;
+  if (base.frameRequestId !== requestId) return;
   const work = cloneState(base);
   await updateAuthStatus(work);
   syncCollectedCiphertext(work);
-  const shard = collection === SHARD_COLLECTION;
-  await verifyAndRecoverShardSecret(work, shard ? status.lines : [], shard ? status.type : "");
+  await verifyAndRecoverShardSecret(work);
   const current = getState();
   if (
-    current[collection.request] !== requestId ||
+    current.frameRequestId !== requestId ||
     current.documents !== base.documents ||
     current.shardSets !== base.shardSets
   )
@@ -182,29 +145,13 @@ async function finishCollection(dispatch, getState, collection, requestId, statu
   dispatchPatch(dispatch, getState, patch);
 }
 
-function parseTextWithErrors(state, text, parse, errorKey) {
+function parseTextWithErrors(state, text) {
   try {
-    return { added: parse(state, text), failed: false };
+    return { added: parsePages(state, text), failed: false };
   } catch {
-    bumpError(state, errorKey);
-    return { added: 0, failed: true };
+    if (text.trim()) bumpError(state, "errors");
+    return { added: 0, failed: Boolean(text.trim()) };
   }
-}
-
-export function addPayloads(dispatch, getState) {
-  return collect(dispatch, getState, BACKUP_COLLECTION);
-}
-
-export function addScannedPayload(dispatch, getState, scanned) {
-  return collect(dispatch, getState, BACKUP_COLLECTION, scanned);
-}
-
-export function addShardPayloads(dispatch, getState) {
-  return collect(dispatch, getState, SHARD_COLLECTION);
-}
-
-export function addScannedShardPayload(dispatch, getState, scanned) {
-  return collect(dispatch, getState, SHARD_COLLECTION, scanned);
 }
 
 async function verifyAndRecoverShardSecret(work, baseStatusLines = [], baseStatusType = "") {
@@ -258,27 +205,4 @@ function cancelRecoveryDecrypt(patch, current = patch) {
   cancelActiveDecryptWork();
   patch.isDecrypting = false;
   patch.decryptRequestId = current.decryptRequestId + 1;
-}
-
-export async function copyRecoveredSecret(dispatch, getState) {
-  const current = getState();
-  const text = current.recoveredShardSecret;
-  if (!text) return;
-
-  let statusLines = [];
-  let statusType = "ok";
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      statusLines = ["Copied to clipboard."];
-    } else {
-      statusLines = ["Select the recovered value above and copy it."];
-      statusType = "warn";
-    }
-  } catch {
-    statusLines = ["Select the recovered value above and copy it."];
-    statusType = "warn";
-  }
-  if (getState().recoveredShardSecret !== text) return;
-  dispatchPatch(dispatch, getState, { shardStatus: { lines: statusLines, type: statusType } });
 }

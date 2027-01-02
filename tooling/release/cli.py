@@ -5,71 +5,32 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import tempfile
 from pathlib import Path
 
-from tooling.release.github import GitHub, run
+from tooling.release import checksums
+from tooling.release.github import GitHub
 from tooling.release.inventory import matrix, release_files, validate_files
 from tooling.release.precheck import check_master
 from tooling.release.publish import publish
-
-OIDC_ISSUER = "https://token.actions.githubusercontent.com"
-
-
-def sign(directory: Path, tag: str) -> None:
-    files = validate_files(directory, release_files(tag, signed=False))
-    identity = f"https://github.com/{os.environ['GITHUB_WORKFLOW_REF']}"
-    for path in files:
-        bundle = f"{path}.sigstore.json"
-        run("cosign", "sign-blob", "--yes", "--bundle", bundle, str(path))
-        run(
-            "cosign",
-            "verify-blob",
-            "--bundle",
-            bundle,
-            "--certificate-identity",
-            identity,
-            "--certificate-oidc-issuer",
-            OIDC_ISSUER,
-            str(path),
-        )
 
 
 def verify_published(tag: str) -> None:
     github = GitHub(os.environ["GITHUB_REPOSITORY"])
     sha = os.environ["RELEASE_COMMIT_SHA"]
     check_master(tag, sha)
-    identity = (
-        "^https://github.com/"
-        + re.escape(github.repo)
-        + r"/\.github/workflows/pyinstaller\.yml@refs/(tags/"
-        + re.escape(tag)
-        + "|heads/master)$"
-    )
     with tempfile.TemporaryDirectory() as temp:
         directory = Path(temp)
         for name in release_files(tag):
             github.download(tag, name, directory)
-        validate_files(directory, release_files(tag))
-        for name in release_files(tag, signed=False):
-            path = directory / name
-            run(
-                "cosign",
-                "verify-blob",
-                "--bundle",
-                f"{path}.sigstore.json",
-                "--certificate-identity-regexp",
-                identity,
-                "--certificate-oidc-issuer",
-                OIDC_ISSUER,
-                str(path),
-            )
+        files = validate_files(directory, release_files(tag))
+        checksums.check(files, checksums.signed(directory, github.repo, tag))
     check_master(tag, sha)
 
 
 def publish_release(directory: Path, tag: str) -> None:
     files = validate_files(directory, release_files(tag))
+    checksums.check(files, checksums.read(directory))
     sha = os.environ["RELEASE_COMMIT_SHA"]
     publish(
         GitHub(os.environ["GITHUB_REPOSITORY"]),
@@ -91,7 +52,7 @@ def main() -> None:
     if args.command == "matrix":
         print(json.dumps(matrix()))
     elif args.command == "sign":
-        sign(args.directory, args.tag)
+        checksums.sign(args.directory, f"https://github.com/{os.environ['GITHUB_WORKFLOW_REF']}")
     elif args.command == "verify-published":
         verify_published(args.tag)
     else:

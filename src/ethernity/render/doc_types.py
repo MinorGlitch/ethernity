@@ -25,6 +25,8 @@ DOC_TYPE_KIT_INDEX: Final = "kit_index"
 DOC_TYPE_SHARD: Final = "shard"
 DOC_TYPE_SIGNING_KEY_SHARD: Final = "signing_key_shard"
 
+SHARD_DOC_TYPES: Final[frozenset[str]] = frozenset({DOC_TYPE_SHARD, DOC_TYPE_SIGNING_KEY_SHARD})
+
 DOC_TYPES: Final[set[str]] = {
     DOC_TYPE_MAIN,
     DOC_TYPE_RECOVERY,

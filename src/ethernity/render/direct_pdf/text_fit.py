@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from math import floor
@@ -166,8 +166,7 @@ def _fit_with_shrink(
     line_height_multiplier: float,
 ) -> TextFitResult:
     resolved_min_size = _resolve_min_size(style, min_size_pt)
-    current_size = style.size_pt
-    while True:
+    for current_size in shrink_sizes(style.size_pt, resolved_min_size):
         candidate_style = replace(style, size_pt=current_size)
         try:
             lines = _wrap_text(surface, text, candidate_style, max_width_mm=max_width_mm)
@@ -184,12 +183,6 @@ def _fit_with_shrink(
         except TextFitError:
             # Width and height failures can both disappear at a smaller size.
             pass
-        if current_size == resolved_min_size:
-            break
-        current_size = max(
-            resolved_min_size,
-            round(current_size - _SHRINK_STEP_PT, 2),
-        )
     raise TextFitError(
         "text cannot shrink enough to fit",
         {
@@ -199,6 +192,15 @@ def _fit_with_shrink(
             "max_height_mm": max_height_mm,
         },
     )
+
+
+def shrink_sizes(size_pt: float, min_size_pt: float) -> Iterator[float]:
+    """Yield the sizes to try, from the given one down to the minimum."""
+
+    yield size_pt
+    while size_pt > min_size_pt:
+        size_pt = max(min_size_pt, round(size_pt - _SHRINK_STEP_PT, 2))
+        yield size_pt
 
 
 def _line_limit(
@@ -254,55 +256,68 @@ def _wrap_source_line(
     *,
     max_width_mm: float,
 ) -> tuple[str, ...]:
+    def measure(start: int, end: int) -> float:
+        return surface.measure_text_width(line[start:end], style)
+
+    spans = wrapped_spans(line, measure, max_width_mm=max_width_mm)
+    return tuple(line[start:end] for start, end in spans)
+
+
+def wrapped_spans(
+    line: str, measure: Callable[[int, int], float], *, max_width_mm: float
+) -> tuple[tuple[int, int], ...]:
+    """Break one line at spaces, or inside words that are too long, without the spaces between.
+
+    ``measure`` returns the width of the characters from a start up to an end.
+    """
+
     if line == "":
-        return ("",)
+        return ((0, 0),)
 
-    wrapped: list[str] = []
-    current = ""
+    wrapped: list[tuple[int, int]] = []
+    start = end = 0
+    word_start = 0
     for word in line.split(" "):
-        candidate = word if not current else f"{current} {word}"
-        if surface.measure_text_width(candidate, style) <= max_width_mm:
-            current = candidate
-            continue
-        if current:
-            wrapped.append(current)
-            current = ""
-        if surface.measure_text_width(word, style) <= max_width_mm:
-            current = word
-            continue
-        pieces = _break_long_word(surface, word, style, max_width_mm=max_width_mm)
-        wrapped.extend(pieces[:-1])
-        current = pieces[-1] if pieces else ""
+        word_end = word_start + len(word)
+        if start == end:
+            start = word_start
+        if measure(start, word_end) <= max_width_mm:
+            end = word_end
+        else:
+            if end > start:
+                wrapped.append((start, end))
+            start, end = word_start, word_end
+            if measure(start, end) > max_width_mm:
+                *full, (start, end) = _broken_word(
+                    line, start, end, measure, max_width_mm=max_width_mm
+                )
+                wrapped.extend(full)
+        word_start = word_end + 1
 
-    if current:
-        wrapped.append(current)
+    if end > start:
+        wrapped.append((start, end))
     return tuple(wrapped)
 
 
-def _break_long_word(
-    surface: PdfSurface,
-    word: str,
-    style: TextStyle,
+def _broken_word(
+    line: str,
+    start: int,
+    end: int,
+    measure: Callable[[int, int], float],
     *,
     max_width_mm: float,
-) -> tuple[str, ...]:
-    pieces: list[str] = []
-    current = ""
-    for character in word:
-        if surface.measure_text_width(character, style) > max_width_mm:
+) -> list[tuple[int, int]]:
+    pieces: list[tuple[int, int]] = []
+    for index in range(start, end):
+        if measure(index, index + 1) > max_width_mm:
             raise TextFitError(
                 "single character exceeds max_width_mm",
-                {"max_width_mm": max_width_mm, "character": character},
+                {"max_width_mm": max_width_mm, "character": line[index]},
             )
-        candidate = f"{current}{character}"
-        if current and surface.measure_text_width(candidate, style) > max_width_mm:
-            pieces.append(current)
-            current = character
-        else:
-            current = candidate
-    if current:
-        pieces.append(current)
-    return tuple(pieces)
+        if index > start and measure(start, index + 1) > max_width_mm:
+            pieces.append((start, index))
+            start = index
+    return [*pieces, (start, end)]
 
 
 def _build_result(
@@ -339,4 +354,6 @@ __all__ = [
     "TextFitPolicy",
     "TextFitResult",
     "fit_text_to_width",
+    "shrink_sizes",
+    "wrapped_spans",
 ]

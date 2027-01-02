@@ -4,6 +4,7 @@ import {
   configureRecoveryWorker,
   recoverInWorker,
   SCRYPT_WORKER_WALL_TIME_MS,
+  scryptWallTimeMs,
 } from "../app/recovery_worker.js";
 import { RecoveryError } from "../lib/errors.js";
 
@@ -126,6 +127,25 @@ for (const stage of ["before-start", "startup", "scrypt", "reconstruction"]) {
     assert.equal(timers.size, 0);
   });
 }
+
+test("the scrypt watchdog allows more time for each step of the work factor", async (t) => {
+  assert.equal(scryptWallTimeMs(undefined), SCRYPT_WORKER_WALL_TIME_MS);
+  assert.equal(scryptWallTimeMs(2 ** 18), SCRYPT_WORKER_WALL_TIME_MS);
+  assert.equal(scryptWallTimeMs(2 ** 20), SCRYPT_WORKER_WALL_TIME_MS);
+  assert.equal(scryptWallTimeMs(2 ** 21), 2 * SCRYPT_WORKER_WALL_TIME_MS);
+  assert.equal(scryptWallTimeMs(2 ** 22), 4 * SCRYPT_WORKER_WALL_TIME_MS);
+
+  const { workers, timers } = workerEnvironment(t);
+  const promise = recoverInWorker([], "secret");
+  const rejected = rejectsCode(promise, "RECOVERY_RESOURCE_LIMIT");
+  const worker = workers[0];
+  worker.receive({ type: "ready" });
+  worker.receive({ type: "scrypt", active: true, work: 2 ** 22 });
+  assert.equal([...timers.values()][0].delay, 4 * SCRYPT_WORKER_WALL_TIME_MS);
+  [...timers.values()][0].callback();
+  await rejected;
+  assert.equal(worker.terminations, 1);
+});
 
 test("each scrypt call gets its own watchdog without timing out a whole update chain", async (t) => {
   const { workers, timers } = workerEnvironment(t);

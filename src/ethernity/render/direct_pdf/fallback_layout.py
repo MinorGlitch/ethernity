@@ -1,19 +1,20 @@
-"""Measured fallback-text encoding, reflow, pagination, and layouts."""
+"""Fallback text as content: encoded sections, numbered lines, and the check that none is lost.
+
+The lines are cut as a page asks for them, so this module decides what a line says and how
+it is numbered. The layout decides how long a line of a page is and which page takes it.
+"""
 
 from __future__ import annotations
 
-import math
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from typing import TypeVar
 
 from ethernity.core.bounds import MAX_FALLBACK_LINES
 from ethernity.encoding.framing import Frame, encode_frame
-from ethernity.encoding.zbase32 import ZBASE32_ALPHABET, encode_zbase32
+from ethernity.encoding.zbase32 import encode_zbase32
 from ethernity.render.checks import frame_digest
-from ethernity.render.direct_pdf.surface import PdfSurface
-from ethernity.render.direct_pdf.text_measure import measured_grouped_line_length
-from ethernity.render.direct_pdf.types import PdfRect, TextStyle
-from ethernity.render.fallback_text import fallback_section_title, format_zbase32_lines
+from ethernity.render.fallback_text import fallback_section_title
 from ethernity.render.types import (
     FallbackSection,
     FallbackSummary,
@@ -70,56 +71,6 @@ class FallbackPage:
 
 
 @dataclass(frozen=True)
-class ResponsiveFallbackSpec:
-    """Geometry and typography used to measure recovery fallback rows."""
-
-    group_size: int
-    row_height_mm: float
-    body_style: TextStyle
-    number_style: TextStyle
-    content_left_inset_mm: float
-    content_right_inset_mm: float
-    vertical_reserved_mm: float
-    number_gap_mm: float
-    number_minimum_width_mm: float = 0.0
-    number_padding_mm: float = 0.0
-    inline_number: bool = False
-    safety_mm: float = 0.2
-    columns: int = 1
-    column_gap_mm: float = 0.0
-    number_maximum_width_mm: float | None = None
-
-
-@dataclass(frozen=True)
-class ResponsiveFallbackPageProfile:
-    """One page class's measured fallback area and row typography."""
-
-    area: PdfRect
-    spec: ResponsiveFallbackSpec
-
-
-@dataclass(frozen=True)
-class ResponsiveFallbackPagination:
-    """Fallback pages reflowed with independent first/continuation profiles."""
-
-    sections: tuple[FallbackSectionLines, ...]
-    pages: tuple[FallbackPage, ...]
-    first_line_length: int
-    continuation_line_length: int
-    first_payload_width_mm: float
-    continuation_payload_width_mm: float
-    first_capacity: int
-    continuation_capacity: int
-
-
-@dataclass(frozen=True)
-class _ResponsiveFallbackProfileMetrics:
-    capacity: int
-    payload_width_mm: float
-    line_length: int
-
-
-@dataclass(frozen=True)
 class _EncodedFallbackSection:
     frame: Frame
     title: str | None
@@ -146,260 +97,99 @@ def fallback_entries(sections: Sequence[FallbackSectionLines]) -> tuple[Fallback
     return tuple(entries)
 
 
-def fallback_capacity(
-    area: PdfRect,
-    *,
-    row_height_mm: float,
-    reserved_height_mm: float = 6.0,
-) -> int:
-    """Return how many fallback rows fit inside an area."""
+@dataclass(frozen=True)
+class FallbackCursor:
+    """A place in the fallback text: the section that is printed and how far it has come.
 
-    if not math.isfinite(row_height_mm) or row_height_mm <= 0:
-        raise ValueError("fallback row height must be finite and positive")
-    if not math.isfinite(reserved_height_mm) or reserved_height_mm < 0:
-        raise ValueError("fallback reserved height must be finite and non-negative")
-    capacity = math.floor(max(0.0, area.height_mm - reserved_height_mm) / row_height_mm)
-    if capacity <= 0:
-        raise ValueError("fallback area must fit at least one row")
-    return capacity
-
-
-def resolve_responsive_fallback_pagination(
-    surface: PdfSurface,
-    sections: Sequence[FallbackSection],
-    *,
-    first_profile: ResponsiveFallbackPageProfile,
-    continuation_profile: ResponsiveFallbackPageProfile,
-    first_page_single_section: bool = False,
-    section_gap_rows: int = 0,
-) -> ResponsiveFallbackPagination:
-    """Measure, reflow, and paginate each page class against its own geometry.
-
-    A raw encoded cursor is retained for each section, so a wider continuation
-    profile can consume longer lines without duplicating or dropping payload
-    characters.
+    Every line is cut when it is asked for, as long as the page that asks prints it, so pages
+    of different widths neither repeat nor drop a character.
     """
 
+    sections: tuple[_EncodedFallbackSection, ...]
+    group_size: int
+    section_index: int = 0
+    offset: int = 0
+    line_number: int = 0
+    started: bool = False
+
+    @property
+    def done(self) -> bool:
+        return self.section_index >= len(self.sections)
+
+    @property
+    def title(self) -> FallbackTitleEntry | None:
+        """Return the title that the section starts with, until it is taken."""
+        if self.done or self.started:
+            return None
+        title = self.sections[self.section_index].title
+        return FallbackTitleEntry(self.section_index, title) if title else None
+
+    def after_title(self) -> FallbackCursor:
+        return replace(self, started=True)
+
+    def line(self, line_length: int) -> tuple[FallbackLineEntry, FallbackCursor]:
+        """Return the next line, at most this long with its spaces, and the place after it."""
+        if self.done:
+            raise ValueError("fallback text has no line left")
+        size = _encoded_chars_per_grouped_line(group_size=self.group_size, line_length=line_length)
+        encoded = self.sections[self.section_index].encoded
+        chunk = encoded[self.offset : self.offset + size]
+        text = _grouped_payload_line(chunk, self.group_size, self.line_number)
+        entry = FallbackLineEntry(self.section_index, self.line_number + 1, text)
+        offset = self.offset + len(chunk)
+        if offset >= len(encoded):
+            following = replace(
+                self, section_index=self.section_index + 1, offset=0, line_number=0, started=False
+            )
+            return entry, following
+        return entry, replace(self, offset=offset, line_number=entry.line_number, started=True)
+
+    def rest(self, line_length: int) -> tuple[FallbackEntry, ...]:
+        """Return all that is left, each title and each line, with lines of one length."""
+        text = self
+        entries: list[FallbackEntry] = []
+        while not text.done:
+            title = text.title
+            if title is not None:
+                entries.append(title)
+                text = text.after_title()
+            line, text = text.line(line_length)
+            entries.append(line)
+        return tuple(entries)
+
+
+def fallback_text(sections: Sequence[FallbackSection], *, group_size: int) -> FallbackCursor:
+    """Return the start of the fallback text of a document."""
     if not sections:
         raise ValueError("direct renderer has no fallback sections to render")
-    if type(section_gap_rows) is not int or section_gap_rows < 0:
-        raise ValueError("fallback section gap must be a non-negative number of rows")
-    if first_profile.spec.group_size != continuation_profile.spec.group_size:
-        raise ValueError("fallback page profiles must use the same encoded group size")
-    encoded_sections = tuple(
-        _EncodedFallbackSection(
-            frame=section.frame,
-            title=fallback_section_title(section.label),
-            encoded=encode_zbase32(encode_frame(section.frame)),
-        )
-        for section in sections
-    )
-    first_maximum_display_number = 0
-    continuation_maximum_display_number = 0
-
-    while True:
-        first_metrics = _profile_metrics(
-            surface,
-            first_profile,
-            maximum_display_number=first_maximum_display_number,
-        )
-        continuation_metrics = _profile_metrics(
-            surface,
-            continuation_profile,
-            maximum_display_number=continuation_maximum_display_number,
-        )
-        resolved_sections, pages = _paginate_profiled_sections(
-            encoded_sections,
-            group_size=first_profile.spec.group_size,
-            first_capacity=first_metrics.capacity,
-            continuation_capacity=continuation_metrics.capacity,
-            first_line_length=first_metrics.line_length,
-            continuation_line_length=continuation_metrics.line_length,
-            first_page_single_section=first_page_single_section,
-            columns=first_profile.spec.columns,
-            section_gap_rows=section_gap_rows,
-        )
-        next_first_maximum = max(
-            first_maximum_display_number,
-            _maximum_display_number(pages[:1]),
-        )
-        next_continuation_maximum = max(
-            continuation_maximum_display_number,
-            _maximum_display_number(pages[1:]),
-        )
-        next_first_metrics = _profile_metrics(
-            surface,
-            first_profile,
-            maximum_display_number=next_first_maximum,
-        )
-        next_continuation_metrics = _profile_metrics(
-            surface,
-            continuation_profile,
-            maximum_display_number=next_continuation_maximum,
-        )
-        if (
-            next_first_metrics.line_length == first_metrics.line_length
-            and next_continuation_metrics.line_length == continuation_metrics.line_length
-        ):
-            return ResponsiveFallbackPagination(
-                sections=resolved_sections,
-                pages=pages,
-                first_line_length=next_first_metrics.line_length,
-                continuation_line_length=next_continuation_metrics.line_length,
-                first_payload_width_mm=next_first_metrics.payload_width_mm,
-                continuation_payload_width_mm=next_continuation_metrics.payload_width_mm,
-                first_capacity=next_first_metrics.capacity,
-                continuation_capacity=next_continuation_metrics.capacity,
+    if type(group_size) is not int or group_size <= 0:
+        raise ValueError("fallback group size must be a positive integer")
+    return FallbackCursor(
+        tuple(
+            _EncodedFallbackSection(
+                frame=section.frame,
+                title=fallback_section_title(section.label),
+                encoded=encode_zbase32(encode_frame(section.frame)),
             )
-        if (
-            next_first_metrics.line_length > first_metrics.line_length
-            or next_continuation_metrics.line_length > continuation_metrics.line_length
-        ):
-            raise RuntimeError("fallback profile reflow must converge monotonically")
-        first_maximum_display_number = next_first_maximum
-        continuation_maximum_display_number = next_continuation_maximum
-
-
-def _profile_metrics(
-    surface: PdfSurface,
-    profile: ResponsiveFallbackPageProfile,
-    *,
-    maximum_display_number: int,
-) -> _ResponsiveFallbackProfileMetrics:
-    spec = profile.spec
-    _validate_spec(spec)
-    capacity = fallback_capacity(
-        profile.area,
-        row_height_mm=spec.row_height_mm,
-        reserved_height_mm=spec.vertical_reserved_mm,
-    )
-    payload_width_mm = _payload_width(
-        surface,
-        area=profile.area,
-        maximum_display_number=maximum_display_number,
-        spec=spec,
-    )
-    if spec.safety_mm >= payload_width_mm:
-        raise ValueError("fallback text safety must leave a positive payload width")
-    line_length = measured_grouped_line_length(
-        surface,
-        style=spec.body_style,
-        alphabet=ZBASE32_ALPHABET,
-        group_size=spec.group_size,
-        max_width_mm=payload_width_mm,
-        safety_mm=spec.safety_mm,
-    )
-    return _ResponsiveFallbackProfileMetrics(
-        capacity=capacity,
-        payload_width_mm=payload_width_mm,
-        line_length=line_length,
+            for section in sections
+        ),
+        group_size,
     )
 
 
-def _paginate_profiled_sections(
-    sections: Sequence[_EncodedFallbackSection],
-    *,
-    group_size: int,
-    first_capacity: int,
-    continuation_capacity: int,
-    first_line_length: int,
-    continuation_line_length: int,
-    first_page_single_section: bool = False,
-    columns: int = 1,
-    section_gap_rows: int = 0,
-) -> tuple[tuple[FallbackSectionLines, ...], tuple[FallbackPage, ...]]:
-    emitted_lines: list[list[str]] = [[] for _ in sections]
-    section_index = 0
-    section_offset = 0
-    section_line_number = 0
-    section_started = False
-    pages: list[FallbackPage] = []
-
-    while section_index < len(sections):
-        page_number = len(pages) + 1
-        if page_number == 1:
-            capacity = first_capacity
-            line_length = first_line_length
-        else:
-            capacity = continuation_capacity
-            line_length = continuation_line_length
-        encoded_chars_per_line = _encoded_chars_per_grouped_line(
-            group_size=group_size,
-            line_length=line_length,
-        )
-        page_entries: list[FallbackPageEntry] = []
-        slot = 0
-
-        while slot < capacity * columns and section_index < len(sections):
-            if not section_started:
-                title = sections[section_index].title
-                if title:
-                    slot = math.ceil(slot / columns) * columns
-                    if capacity * columns - slot < columns + 1:
-                        break
-                    page_entries.append(
-                        FallbackPageEntry(
-                            entry=FallbackTitleEntry(
-                                section_index=section_index,
-                                title=title,
-                            ),
-                            row_index=slot // columns,
-                            display_line_number=None,
-                        )
-                    )
-                    slot += columns
-                section_started = True
-
-            encoded = sections[section_index].encoded
-            chunk = encoded[section_offset : section_offset + encoded_chars_per_line]
-            text = _grouped_payload_line(chunk, group_size, section_line_number)
-            section_line_number += 1
-            emitted_lines[section_index].append(text)
-            page_entries.append(
-                FallbackPageEntry(
-                    entry=FallbackLineEntry(
-                        section_index=section_index,
-                        line_number=section_line_number,
-                        text=text,
-                    ),
-                    row_index=slot // columns,
-                    display_line_number=section_line_number,
-                    column_index=slot % columns,
-                )
-            )
-            slot += 1
-            section_offset += len(chunk)
-            if section_offset >= len(encoded):
-                section_index += 1
-                section_offset = 0
-                section_line_number = 0
-                section_started = False
-                slot = _after_section_gap(slot, columns, section_gap_rows)
-                if first_page_single_section and page_number == 1:
-                    break
-
-        if not page_entries:
-            raise ValueError(
-                "fallback page capacity cannot keep a section title with its first data line"
-            )
-        pages.append(FallbackPage(page_number=page_number, entries=tuple(page_entries)))
-
-    resolved_sections = tuple(
-        FallbackSectionLines(
-            section_index=index,
-            title=section.title,
-            lines=tuple(emitted_lines[index]),
-            frame=section.frame,
-        )
-        for index, section in enumerate(sections)
+def printed_sections(
+    text: FallbackCursor, pages: Sequence[FallbackPage]
+) -> tuple[FallbackSectionLines, ...]:
+    """Return each section of the text with the lines that the pages print for it."""
+    lines: list[list[str]] = [[] for _ in text.sections]
+    for page in pages:
+        for placed in page.entries:
+            if isinstance(placed.entry, FallbackLineEntry):
+                lines[placed.entry.section_index].append(placed.entry.text)
+    return tuple(
+        FallbackSectionLines(index, section.title, tuple(lines[index]), section.frame)
+        for index, section in enumerate(text.sections)
     )
-    return resolved_sections, tuple(pages)
-
-
-def _after_section_gap(slot: int, columns: int, gap_rows: int) -> int:
-    if gap_rows == 0:
-        return slot
-    return (math.ceil(slot / columns) + gap_rows) * columns
 
 
 def _grouped_payload_line(chunk: str, group_size: int, section_line_number: int) -> str:
@@ -410,7 +200,8 @@ def _grouped_payload_line(chunk: str, group_size: int, section_line_number: int)
     return " ".join(chunk[index : index + group_size] for index in range(0, len(chunk), group_size))
 
 
-def _maximum_display_number(pages: Sequence[FallbackPage]) -> int:
+def largest_line_number(pages: Sequence[FallbackPage]) -> int:
+    """Return the largest number that the pages print before a line, or zero."""
     return max(
         (
             page_entry.display_line_number or 0
@@ -422,98 +213,44 @@ def _maximum_display_number(pages: Sequence[FallbackPage]) -> int:
     )
 
 
+Cut = TypeVar("Cut")
+
+
+def cut_until_numbers_fit(
+    cut: Callable[[Mapping[int, int]], Cut],
+    printed: Callable[[Cut], Sequence[FallbackPage]],
+) -> Cut:
+    """Cut the text again and again until every page has room for its longest number.
+
+    The column of numbers of a page is as wide as its longest number, and its words take
+    the rest: a page with longer numbers has shorter lines. Shorter lines are more lines,
+    so ``cut`` is asked again with the longest number known of each page, counted from
+    zero, until ``printed`` shows no page with a number of more digits. The number of a
+    page is never made shorter again, which ends the cutting.
+    """
+    longest: dict[int, int] = {}
+    while True:
+        made = cut(dict(longest))
+        grown = {
+            page: number
+            for page, shown in enumerate(printed(made))
+            if _digits(number := largest_line_number((shown,))) > _digits(longest.get(page, 0))
+        }
+        if not grown:
+            return made
+        longest.update(grown)
+
+
+def _digits(number: int) -> int:
+    """Return how many digits a number has: what the width of its column depends on."""
+    return len(str(number))
+
+
 def _encoded_chars_per_grouped_line(*, group_size: int, line_length: int) -> int:
     group_count = (line_length + 1) // (group_size + 1)
     if group_count <= 0:
         raise ValueError("fallback line cannot fit one encoded group")
     return group_count * group_size
-
-
-def _validate_spec(spec: ResponsiveFallbackSpec) -> None:
-    if not isinstance(spec.group_size, int) or isinstance(spec.group_size, bool):
-        raise ValueError("fallback group size must be an integer")
-    if spec.group_size <= 0:
-        raise ValueError("fallback group size must be positive")
-    if not math.isfinite(spec.row_height_mm) or spec.row_height_mm <= 0:
-        raise ValueError("fallback row height must be finite and positive")
-    if spec.columns < 1 or spec.columns > 2:
-        raise ValueError("fallback column count must be one or two")
-    non_negative_values = {
-        "column gap": spec.column_gap_mm,
-        "left content inset": spec.content_left_inset_mm,
-        "right content inset": spec.content_right_inset_mm,
-        "reserved vertical space": spec.vertical_reserved_mm,
-        "number gap": spec.number_gap_mm,
-        "minimum number width": spec.number_minimum_width_mm,
-        "number padding": spec.number_padding_mm,
-        "text safety": spec.safety_mm,
-    }
-    for label, value in non_negative_values.items():
-        if not math.isfinite(value) or value < 0:
-            raise ValueError(f"fallback {label} must be finite and non-negative")
-    if not spec.inline_number and spec.number_minimum_width_mm <= 0:
-        raise ValueError("fallback gutter number width must be positive")
-    if spec.number_maximum_width_mm is not None and (
-        not math.isfinite(spec.number_maximum_width_mm)
-        or spec.number_maximum_width_mm < spec.number_minimum_width_mm
-    ):
-        raise ValueError("maximum fallback number width must include the minimum width")
-
-
-def _payload_width(
-    surface: PdfSurface,
-    *,
-    area: PdfRect,
-    maximum_display_number: int,
-    spec: ResponsiveFallbackSpec,
-) -> float:
-    number_label = f"{maximum_display_number:02d}."
-    if spec.inline_number:
-        number_width_mm = surface.measure_text_width(f"{number_label} ", spec.number_style)
-    else:
-        number_width_mm = max(
-            spec.number_minimum_width_mm,
-            surface.measure_text_width(number_label, spec.number_style) + spec.number_padding_mm,
-        )
-        if spec.number_maximum_width_mm is not None:
-            number_width_mm = min(number_width_mm, spec.number_maximum_width_mm)
-    payload_width_mm = (
-        (area.width_mm - (spec.columns - 1) * spec.column_gap_mm) / spec.columns
-        - spec.content_left_inset_mm
-        - number_width_mm
-        - spec.number_gap_mm
-        - spec.content_right_inset_mm
-    )
-    if not math.isfinite(payload_width_mm) or payload_width_mm <= 0:
-        raise ValueError("fallback row geometry leaves no encoded payload width")
-    return payload_width_mm
-
-
-def measured_fallback_number_width(
-    surface: PdfSurface,
-    fallback_page: FallbackPage,
-    *,
-    style: TextStyle,
-    minimum_width_mm: float,
-    padding_mm: float,
-    maximum_width_mm: float | None = None,
-) -> float:
-    """Measure a page-local number gutter from its widest displayed fallback label."""
-
-    if not math.isfinite(minimum_width_mm) or minimum_width_mm <= 0:
-        raise ValueError("minimum fallback number width must be finite and positive")
-    if not math.isfinite(padding_mm) or padding_mm < 0:
-        raise ValueError("fallback number padding must be finite and non-negative")
-    maximum_display_number = max(
-        (entry.display_line_number or 0 for entry in fallback_page.entries),
-        default=0,
-    )
-    label = f"{maximum_display_number:02d}."
-    width = max(
-        minimum_width_mm,
-        surface.measure_text_width(label, style) + padding_mm,
-    )
-    return min(width, maximum_width_mm) if maximum_width_mm is not None else width
 
 
 def build_fallback_summary(
@@ -627,46 +364,17 @@ def _validate_fallback_section_fidelity(
 
 
 __all__ = [
+    "FallbackCursor",
     "FallbackEntry",
     "FallbackLineEntry",
     "FallbackPage",
     "FallbackPageEntry",
     "FallbackSectionLines",
     "FallbackTitleEntry",
-    "ResponsiveFallbackPageProfile",
-    "ResponsiveFallbackPagination",
-    "ResponsiveFallbackSpec",
     "build_fallback_summary",
-    "fallback_capacity",
+    "cut_until_numbers_fit",
     "fallback_entries",
-    "measured_fallback_number_width",
-    "resolve_responsive_fallback_pagination",
+    "fallback_text",
+    "largest_line_number",
+    "printed_sections",
 ]
-
-
-def fallback_sections(
-    sections: Sequence[FallbackSection],
-    *,
-    group_size: int,
-    line_length: int,
-) -> tuple[FallbackSectionLines, ...]:
-    """Encode fallback sections into grouped z-base-32 text lines."""
-
-    resolved: list[FallbackSectionLines] = []
-    for index, section in enumerate(sections):
-        encoded = encode_zbase32(encode_frame(section.frame))
-        lines = format_zbase32_lines(
-            encoded,
-            group_size=group_size,
-            line_length=line_length,
-            line_count=MAX_FALLBACK_LINES,
-        )
-        resolved.append(
-            FallbackSectionLines(
-                section_index=index,
-                title=fallback_section_title(section.label),
-                lines=tuple(lines),
-                frame=section.frame,
-            )
-        )
-    return tuple(resolved)

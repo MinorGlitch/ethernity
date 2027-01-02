@@ -4,10 +4,11 @@ import gzip
 import json
 import subprocess
 import zlib
+from itertools import combinations
 from pathlib import Path
 
+from ethernity.jobs.kit import printed, service as kit
 from ethernity.qr.codec import QrConfig
-from ethernity.workflows.kit import printed, service as kit
 
 _ROOT = Path(__file__).resolve().parents[2]
 
@@ -36,10 +37,9 @@ def _check_cases(cases: list[dict], tmp_path: Path) -> None:
 
 
 def _encoded_case(encoded: str) -> dict:
-    shell, code = [
-        p.decode() for p in printed._startup_payloads(["0" * 12, 3, len(encoded), "gzip"])
-    ]
-    fragment = _replace_data("EK1:" + "0" * 12 + ":0003:0003:0001:00000000:0", encoded)
+    size = len(encoded)
+    shell, code = [p.decode() for p in printed._startup_payloads(["0" * 12, 5, size, "gzip", size])]
+    fragment = _replace_data("EK1:" + "0" * 12 + ":0003:0005:0001:00000000:0", encoded)
     return {"name": encoded, "shell": shell, "code": code, "scans": [fragment]}
 
 
@@ -77,59 +77,52 @@ def test_printed_loader_roundtrips_both_variants_and_rejects_bad_scans(tmp_path:
     cases = []
     for name in (kit.DEFAULT_KIT_BUNDLE_NAME, kit.SCANNER_KIT_BUNDLE_NAME):
         bundle = (_ROOT / "src/ethernity/resources/kit" / name).read_bytes()
-        metadata = kit._extract_kit_bundle_loader_metadata(bundle)
-        expected = gzip.decompress(kit._decode_base91(metadata.payload, metadata.alphabet)).decode()
+        packed = name.replace(".html", ".packed.html")
+        expected = (_ROOT / "kit/dist" / packed).read_bytes().decode()
         for size in (1799, 1800, kit.DEFAULT_KIT_CHUNK_SIZE):
-            startup, code, *parts = [
+            shell, code, *parts = [
                 p.decode() for p in kit.build_kit_qr_payloads(bundle, size, QrConfig())
             ]
-            common = {"name": f"{name}, {size}", "shell": startup, "code": code}
-            reordered = list(reversed(parts)) + [parts[0]]
-            for separator in ("", "\n", "\r\n\t "):
+            common = {"name": f"{name}, {size}", "shell": shell, "code": code}
+            first = parts[0]
+            reordered = [*reversed(parts), first]
+            cases.append({**common, "scans": ["".join(reordered)], "expected": expected})
+            # Both bundles use the same assembler. Exercise its input and error paths once.
+            if name != kit.DEFAULT_KIT_BUNDLE_NAME or size != 1800:
+                continue
+
+            damaged = first[:-1] + ("0" if first[-1] != "0" else "1")
+            conflicting = _replace_data(first, first[48:] + first[41:48])
+            foreign = first[:4] + "FFFFFFFFFFFF" + first[16:]
+            for separator in ("\n", "\r\n\t "):
                 cases.append({**common, "scans": [separator.join(reordered)], "expected": expected})
             cases.append({**common, "scans": parts, "file": True, "expected": expected})
             cases.append({**common, "files": reordered, "scans": [], "expected": expected})
-            cases.append({**common, "scans": parts[:-1], "missing": True})
-            damaged = parts[0][:-1] + ("0" if parts[0][-1] != "0" else "1")
-            cases.append(
-                {**common, "scans": [parts[0], damaged], "error": "Damaged QR", "collected": 1}
-            )
+            cases.append({**common, "scans": parts[3:], "missing": "of these: 3, 4, 5"})
             cases.append(
                 {
                     **common,
-                    "files": [parts[0], damaged, parts[1]],
+                    "files": [first, damaged, parts[1]],
                     "scans": [],
                     "error": "Damaged QR",
                     "collected": 1,
                 }
             )
-            cases.append(
-                {
-                    **common,
-                    "scans": [parts[0], _replace_data(parts[0], "000")],
-                    "error": "Conflicting QR",
-                    "collected": 1,
-                }
-            )
-            cases.append(
-                {**common, "scans": [parts[0][:-1]], "error": "Damaged QR", "collected": 0}
-            )
-            cases.append({**common, "scans": ["garbage"], "error": "Invalid scan", "collected": 0})
-            other = parts[0][:4] + "FFFFFFFFFFFF" + parts[0][16:]
-            cases.append({**common, "scans": [other], "error": "another kit", "collected": 0})
-            cases.append(
-                {
-                    **common,
-                    "scans": [_replace_data(parts[0], "000", index=0)],
-                    "error": "Damaged QR",
-                    "collected": 0,
-                }
-            )
+            for scans, error, collected in (
+                ([first, damaged], "Damaged QR", 1),
+                ([first, conflicting], "Conflicting QR", 1),
+                ([first[:-1]], "Damaged QR", 0),
+                ([_replace_data(first, "000")], "Damaged QR", 0),
+                ([_replace_data(first, "000", index=0)], "Damaged QR", 0),
+                (["garbage"], "Invalid scan", 0),
+                ([foreign], "another kit", 0),
+            ):
+                cases.append({**common, "scans": scans, "error": error, "collected": collected})
             cases.append(
                 {**common, "scans": [], "unsupported": True, "error": "Cannot open assembly page"}
             )
-            # An invalid scan must not discard good parts or prevent a later successful retry.
-            cases.append({**common, "scans": [parts[0] + damaged, *parts], "expected": expected})
+            # A damaged scan must not discard good parts or prevent a later retry.
+            cases.append({**common, "scans": [first + damaged, *parts], "expected": expected})
 
     oversized = gzip.compress(b"x" * 1000001)
     shell, code, *parts = [
@@ -146,3 +139,87 @@ def test_printed_loader_roundtrips_both_variants_and_rejects_bad_scans(tmp_path:
     )
 
     _check_cases(cases, tmp_path)
+
+
+def _small_kit(data_codes: int) -> tuple[dict, list[str]]:
+    """Return a kit whose last data code is shorter than the others."""
+
+    # Stored, not packed, so that its length is known: 22 digits hold 15 bytes.
+    payload = bytes(range(256)) * 2
+    compressed = gzip.compress(payload, compresslevel=0)
+    encoded = printed.encode_base44(compressed)
+    size = -(-len(encoded) // data_codes)
+    shell, code, *numbered = [
+        p.decode()
+        for p in printed.build_payloads(
+            compressed, "gzip", size + printed.HEADER_SIZE + 31, QrConfig()
+        )
+    ]
+    assert len(numbered) == data_codes + printed.spare_count(len(numbered))
+    # Text cannot hold these bytes, so the page gives them back as a browser would read them.
+    expected = payload.decode("utf-8", "replace")
+    return {"name": f"{data_codes} parts", "shell": shell, "code": code, "expected": expected}, (
+        numbered
+    )
+
+
+def test_any_two_lost_codes_are_rebuilt_from_the_others(tmp_path: Path) -> None:
+    cases = []
+    for data_codes in (1, 2, 3, 5, 8):
+        kit_case, numbered = _small_kit(data_codes)
+        count = len(numbered)
+        for lost in (*combinations(range(count), 1), *combinations(range(count), 2)):
+            scans = [code for index, code in enumerate(numbered) if index not in lost]
+            numbers = [str(index + 3) for index in lost if index < data_codes]
+            replaced = f" The spares replace QR {' and '.join(numbers)}." if numbers else ""
+            cases.append({**kit_case, "scans": scans[::-1], "status": f"Ready to save.{replaced}"})
+    _check_cases(cases, tmp_path)
+
+
+def test_three_lost_codes_are_named_until_one_more_is_added(tmp_path: Path) -> None:
+    kit_case, numbered = _small_kit(5)
+    few = {**kit_case, "scans": numbered[3:]}
+    _check_cases(
+        [
+            {**few, "missing": "4 of 5 codes added. Add any 1 of these: 3, 4, 5"},
+            {
+                **few,
+                "scans": [*numbered[3:], numbered[1]],
+                "status": "The spares replace QR 3 and 5",
+            },
+        ],
+        tmp_path,
+    )
+
+
+def test_every_group_of_a_large_kit_has_spares_of_its_own(tmp_path: Path) -> None:
+    # 40 parts are in two groups that take turns: 3, 5, 7 and so on, and 4, 6, 8 and so on.
+    kit_case, numbered = _small_kit(40)
+    assert len(numbered) == 44
+
+    def without(*numbers: int) -> list[str]:
+        return [code for index, code in enumerate(numbered, 3) if index not in numbers]
+
+    _check_cases(
+        [
+            {**kit_case, "scans": without(3, 4, 5, 42), "status": "Ready to save."},
+            {**kit_case, "scans": without(3, 43, 42, 45), "status": "Ready to save."},
+            {**kit_case, "scans": without(3, 5, 7), "missing": "Add 1 of these: 3, 5, 7"},
+            {**kit_case, "scans": without(3, 5, 43), "missing": "Add 1 of these: 3, 5, 43"},
+            {
+                **kit_case,
+                "scans": without(3, 4, 5, 6, 7, 8),
+                "missing": "38 of 40 codes added. Add 2 of these: 3, 4, 5, 6, 7, 8",
+            },
+        ],
+        tmp_path,
+    )
+
+
+def test_a_scan_of_all_pages_may_hold_the_startup_codes_too(tmp_path: Path) -> None:
+    kit_case, numbered = _small_kit(3)
+    startup = [kit_case["shell"], kit_case["code"]]
+    everything = "\n".join([*startup, *numbered, *startup])
+    _check_cases(
+        [{**kit_case, "scans": [everything], "status": "Ready to save.", "notice": ""}], tmp_path
+    )

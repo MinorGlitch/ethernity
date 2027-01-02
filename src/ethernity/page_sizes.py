@@ -6,7 +6,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Final, TypeAlias
+from typing import Final, Literal, TypeAlias
 
 PaperSizeName: TypeAlias = str
 
@@ -26,6 +26,8 @@ class PaperSize:
     display_name: str
     width_mm: float
     height_mm: float
+    # The unit that it is sold by.
+    unit: Literal["mm", "in"] = "mm"
 
     def __post_init__(self) -> None:
         normalized = self.name.strip().upper()
@@ -60,6 +62,7 @@ _REGISTERED_PAPER_SIZES: Final[tuple[PaperSize, ...]] = (
         display_name="Letter",
         width_mm=LETTER_WIDTH_MM,
         height_mm=LETTER_HEIGHT_MM,
+        unit="in",
     ),
     PaperSize(name="A5", display_name="A5", width_mm=A5_WIDTH_MM, height_mm=A5_HEIGHT_MM),
 )
@@ -91,6 +94,18 @@ def paper_size_display_name(value: str) -> str:
     return resolve_paper_size(value).display_name
 
 
+def written_paper_size(value: str) -> tuple[str, str, str]:
+    """Return the width and the height as people know them, and the unit of both."""
+
+    paper = resolve_paper_size(value)
+    millimetres = 25.4 if paper.unit == "in" else 1
+    return (
+        f"{paper.width_mm / millimetres:.4g}",
+        f"{paper.height_mm / millimetres:.4g}",
+        paper.unit,
+    )
+
+
 def resolve_paper_size(value: str) -> PaperSize:
     """Resolve a registered paper size or raise an actionable error."""
 
@@ -102,10 +117,17 @@ def resolve_paper_size(value: str) -> PaperSize:
     return paper
 
 
-def is_registered_paper_size(value: str) -> bool:
-    """Return whether ``value`` names a registered paper size."""
+def registered_paper(paper: PaperSize) -> PaperSize:
+    """Return the registered paper that this one is, or refuse it: no other paper is printed."""
 
-    return normalize_paper_size_name(value) in PAPER_SIZES
+    registered = PAPER_SIZES.get(paper.name)
+    if registered is None or registered != paper:
+        raise ValueError(
+            f"not a registered paper size: {paper.name} "
+            f"({paper.width_mm:.3f}x{paper.height_mm:.3f} mm); "
+            f"take one from PAPER_SIZES: {', '.join(paper_size_names())}"
+        )
+    return registered
 
 
 __all__ = [
@@ -119,9 +141,10 @@ __all__ = [
     "PAPER_SIZES",
     "PaperSize",
     "PaperSizeName",
-    "is_registered_paper_size",
     "normalize_paper_size_name",
     "paper_size_display_name",
     "paper_size_names",
+    "registered_paper",
     "resolve_paper_size",
+    "written_paper_size",
 ]

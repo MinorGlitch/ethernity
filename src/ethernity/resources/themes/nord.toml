@@ -1,0 +1,12 @@
+# Nord, github.com/nordtheme/nord
+background = "#2e3440"
+foreground = "#d8dee9"
+red = "#bf616a"
+orange = "#d08770"
+green = "#a3be8c"
+cyan = "#8fbcbb"
+blue = "#81a1c1"
+magenta = "#b48ead"
+accent = "#88c0d0"
+second = "#b48ead"
+key = "#ebcb8b"

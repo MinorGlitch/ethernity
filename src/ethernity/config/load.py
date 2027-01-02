@@ -44,6 +44,7 @@ from ethernity.config.types import (
     DebugDefaults,
     RecoverDefaults,
     UiDefaults,
+    UpdateDefaults,
 )
 from ethernity.config.value_constraints import PAGE_SIZES, QR_ERROR_LEVELS
 from ethernity.encoding.chunking import DEFAULT_CHUNK_SIZE
@@ -247,6 +248,7 @@ def _parse_cli_defaults(data: dict[str, object]) -> CliDefaults:
         recover=_parse_recover_defaults(_get_nested_dict(data, "defaults", "recover")),
         add_files=_parse_add_files_defaults(_get_nested_dict(data, "defaults", "add_files")),
         ui=_parse_ui_defaults(_get_dict(data, "ui")),
+        updates=_parse_update_defaults(_get_dict(data, "updates")),
         debug=_parse_debug_defaults(_get_dict(data, "debug")),
     )
 
@@ -335,7 +337,17 @@ def _parse_ui_defaults(cfg: dict[str, object]) -> UiDefaults:
             field="ui.show_internals",
             default=False,
         ),
+        theme=cast(
+            str, config_validation.normalize_value("ui.theme", cfg.get("theme", "ethernity"))
+        ),
+        see_through=_parse_bool(cfg.get("see_through"), field="ui.see_through", default=False),
     )
+
+
+def _parse_update_defaults(cfg: dict[str, object]) -> UpdateDefaults:
+    """Parse `[updates]` values."""
+
+    return UpdateDefaults(check=_parse_bool(cfg.get("check"), field="updates.check", default=False))
 
 
 def _parse_debug_defaults(cfg: dict[str, object]) -> DebugDefaults:

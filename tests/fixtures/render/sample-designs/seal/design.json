@@ -1,0 +1,10 @@
+{
+  "schema_version": 2,
+  "name": "seal",
+  "style": "style.json",
+  "documents": ["main", "shard"],
+  "page_support": {
+    "main": {"minimum_width_mm": 200.0, "minimum_height_mm": 270.0},
+    "shard": {"minimum_width_mm": 200.0, "minimum_height_mm": 270.0}
+  }
+}

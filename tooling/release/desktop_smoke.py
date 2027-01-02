@@ -51,6 +51,8 @@ async def check_desktop(
             os.environ,
             BROWSER=shlex.join([sys.executable, str(probe), "%s"]),
             ETHERNITY_BROWSER_PROBE=str(result),
+            ETHERNITY_NO_UPDATE_CHECK="1",
+            ETHERNITY_NO_SETUP="1",
             XDG_CONFIG_HOME=str(directory / "config"),
         )
         environment.pop("TEXTUAL_DRIVER", None)
@@ -58,7 +60,13 @@ async def check_desktop(
         if len(command) == 1 and command[0].endswith(".app"):
             # Launch Services does not inherit the caller's environment without --env.
             command = ["/usr/bin/open", "-W", "-n", command[0]]
-            for name in ("BROWSER", "ETHERNITY_BROWSER_PROBE", "XDG_CONFIG_HOME"):
+            for name in (
+                "BROWSER",
+                "ETHERNITY_BROWSER_PROBE",
+                "ETHERNITY_NO_UPDATE_CHECK",
+                "ETHERNITY_NO_SETUP",
+                "XDG_CONFIG_HOME",
+            ):
                 command.extend(["--env", f"{name}={environment[name]}"])
         process = await asyncio.create_subprocess_exec(
             *command,
@@ -103,8 +111,8 @@ async def quit_from_browser(url: str) -> None:
     async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True)) as client:
         response = await client.get(url)
         response.raise_for_status()
-        async with client.ws_connect(origin + "/ws", origin=origin) as ws:
-            await expect_screen(ws, "Choose files")
+        async with client.ws_connect(origin + "/ws?width=120&height=36", origin=origin) as ws:
+            await expect_screen(ws, "Turn files into pages")
             await ws.send_json(["stdin", "q"])
             async with asyncio.timeout(15):
                 async for _message in ws:

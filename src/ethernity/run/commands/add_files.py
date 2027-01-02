@@ -6,11 +6,22 @@ import click
 
 from ethernity.crypto.sharding import MAX_SHARES
 from ethernity.formats.extension_mode import UpdateMode
-from ethernity.page_sizes import paper_size_names, resolve_paper_size
-from ethernity.run.commands.recovery_inputs import recovery_source_fields
-from ethernity.run.context import current_config_path
-from ethernity.run.execution import run_task
-from ethernity.tasks.add_files import AddFilesTaskState
+from ethernity.jobs.add_files import service
+from ethernity.jobs.add_files.execution import AssessedAddFilesRun
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.shared.file_summary import display_path
+from ethernity.jobs.shared.issues import JobIssue
+from ethernity.page_sizes import resolve_paper_size
+from ethernity.run import output
+from ethernity.run.commands import flags
+from ethernity.run.commands.recovery_inputs import (
+    recovery_options,
+    signature_source_summary,
+    source_summary,
+    unlock_input_summary,
+)
+from ethernity.run.execution import command_errors
+from ethernity.run.passphrase import passphrase_options
 
 
 @click.command("add-files")
@@ -23,6 +34,7 @@ from ethernity.tasks.add_files import AddFilesTaskState
 )
 @click.option(
     "--recovery-text",
+    "recovery_text_file",
     type=click.Path(dir_okay=False, path_type=Path),
     help="Recovery text file containing the backup documents.",
 )
@@ -70,7 +82,7 @@ from ethernity.tasks.add_files import AddFilesTaskState
     type=click.Path(file_okay=False, path_type=Path),
     help="Base folder used for relative paths in the update.",
 )
-@click.option("--passphrase", help="Passphrase to unlock the backup.")
+@passphrase_options("Passphrase to unlock the backup.")
 @click.option(
     "--update-mode",
     type=click.Choice([mode.value for mode in UpdateMode]),
@@ -108,14 +120,14 @@ from ethernity.tasks.add_files import AddFilesTaskState
     "--new-recovery-sheets/--no-new-recovery-sheets",
     "create_recovery_sheets",
     default=False,
-    help="After publishing, create passphrase recovery sheets bound to the root backup.",
+    help="After publishing, create passphrase shards bound to the root backup.",
 )
 @click.option(
     "--recovery-threshold",
     type=click.IntRange(min=1, max=MAX_SHARES),
     default=2,
     show_default=True,
-    help="How many of the new recovery sheets will be needed.",
+    help="How many of the new shards will be needed.",
 )
 @click.option(
     "--recovery-count",
@@ -123,69 +135,250 @@ from ethernity.tasks.add_files import AddFilesTaskState
     type=click.IntRange(min=1, max=MAX_SHARES),
     default=3,
     show_default=True,
-    help="How many new recovery sheets to create.",
+    help="How many new shards to create.",
 )
-@click.option("--qr-chunk-size", type=click.IntRange(min=1), help="Payload bytes per QR chunk.")
-@click.option("--paper", "paper_size", type=click.Choice(paper_size_names()))
-@click.option("--design", help="Built-in render style; otherwise use the saved style.")
-@click.option("--preview", is_flag=True, help="Preview the task without writing files.")
-@click.option("--yes", is_flag=True, help="Run without interactive confirmation.")
+@flags.qr_chunk_size
+@flags.paper
+@flags.design
+@flags.preview
+@flags.yes
 @click.pass_context
 def add_files(
     ctx: click.Context,
-    source_paths: tuple[Path, ...],
-    recovery_text: Path | None,
-    payloads_file: Path | None,
-    auth_text_file: Path | None,
-    auth_payloads_file: Path | None,
-    output_dir: Path | None,
-    input_paths: tuple[Path, ...],
-    input_dirs: tuple[Path, ...],
-    base_dir: Path | None,
     passphrase: str | None,
+    passphrase_file: Path | None,
     update_mode: str | None,
-    recovery_documents: tuple[Path, ...],
-    recovery_payload_files: tuple[Path, ...],
-    expected_head_doc_hash: str | None,
-    allow_stale_head: bool,
-    create_recovery_sheets: bool,
-    recovery_threshold: int,
-    recovery_sheet_count: int,
-    qr_chunk_size: int | None,
     paper_size: str | None,
-    design: str | None,
     preview: bool,
     yes: bool,
+    **options: object,
 ) -> None:
     """Add or replace files in an existing backup."""
 
-    state = AddFilesTaskState(
-        **recovery_source_fields(
-            source_paths, recovery_text, payloads_file, auth_text_file, auth_payloads_file
-        ),
-        output_dir=output_dir,
-        config_path=current_config_path(ctx),
-        input_paths=list(input_paths),
-        input_dirs=list(input_dirs),
-        base_dir=base_dir,
-        passphrase=passphrase,
-        update_mode=UpdateMode(update_mode) if update_mode is not None else None,
-        recovery_documents=list(recovery_documents),
-        recovery_payload_files=list(recovery_payload_files),
-        expected_head_doc_hash=expected_head_doc_hash,
-        allow_stale_head=allow_stale_head,
-        create_recovery_sheets=create_recovery_sheets,
-        recovery_threshold=recovery_threshold,
-        recovery_sheet_count=recovery_sheet_count,
-        qr_chunk_size=qr_chunk_size,
-        paper_size=(resolve_paper_size(paper_size).name if paper_size is not None else None),
-        design=design,
+    with command_errors():
+        request = AddFilesRequest.model_validate(
+            {
+                **recovery_options(ctx, passphrase, passphrase_file, **options),
+                "config_path": ctx.obj.config_path,
+                "update_mode": UpdateMode(update_mode) if update_mode is not None else None,
+                "paper_size": resolve_paper_size(paper_size).name
+                if paper_size is not None
+                else None,
+            }
+        )
+        assessed = _confirm_add_files(request, preview=preview, yes=yes)
+        if assessed is None:
+            return
+        execution = service.add_files(request)
+    _print_update(request, assessed, execution)
+
+
+def _confirm_add_files(
+    request: AddFilesRequest, *, preview: bool, yes: bool
+) -> AssessedAddFilesRun | None:
+    issues = service.prepare_review(request, force=True)
+    assessment = request.assessment
+    assessed = assessment.assessed if assessment else None
+    destination = request.resolved_output_dir()
+    folder = display_path(destination) if destination is not None else None
+    selection = request.source_selection()
+    source = (
+        source_summary(selection)
+        if selection
+        else "Choose backup documents, printed text, or exported data."
     )
-    run_task(
-        state,
-        not_ready_message="Add Files is not ready.",
+    files = output.selected_paths_summary(
+        input_paths=request.input_paths,
+        input_dirs=request.input_dirs,
+        base_dir=assessed.prepared.request.base_dir if assessed else request.base_dir,
+        empty_label="No files selected.",
+    )
+    unlock = unlock_input_summary(request.inputs)
+    mode = request.resolved_update_mode()
+    if request.expected_head_doc_hash is not None:
+        freshness = "Latest fingerprint provided"
+    elif request.allow_stale_head:
+        freshness = "Newest loaded version accepted"
+    else:
+        freshness = "Confirm the loaded documents contain the latest version"
+    shards = (
+        f"{request.recovery_sheet_count} new shards, {request.recovery_threshold} needed to restore"
+        if request.create_recovery_sheets
+        else "No new shards"
+    )
+
+    items = [
+        ("Backup source", source),
+        ("Files", files),
+        ("Unlock", unlock),
+        (
+            "Destination",
+            folder or "Automatic folder named for the original backup and update number",
+        ),
+        ("Backup version", freshness),
+        (
+            "Verification source",
+            signature_source_summary(
+                request.inputs.auth_text_file, request.inputs.auth_payloads_file
+            ),
+        ),
+        ("Shards", shards),
+        ("Update mode", mode.value.capitalize() if mode else "Detected from existing series"),
+        ("New documents", "Backup update and recovery guide"),
+    ]
+    if assessment is not None and assessed is not None:
+        items.extend(_plan_rows(assessed, destination))
+        if assessment.recovery_sheet_output_dir is not None:
+            items.append(("Shard folder", str(assessment.recovery_sheet_output_dir)))
+    if request.qr_chunk_size is not None:
+        items.append(("QR density", f"{request.qr_chunk_size} bytes"))
+
+    statuses = _statuses(request, issues)
+    confirmed = output.confirm(
         preview=preview,
         yes=yes,
+        job="Add Files",
+        sections=(
+            ("Current backup", statuses["source"], source),
+            ("Files to add or replace", statuses["files"], files),
+            ("Unlock backup", statuses["unlock"], unlock),
+            ("Backup version", statuses["freshness"], freshness),
+            (
+                "Save update to",
+                statuses["output"],
+                folder or "Automatic folder in the current directory",
+            ),
+            ("Advanced", statuses["advanced"], _advanced(request, assessed, shards)),
+        ),
+        issues=issues,
+        title="Backup update to create",
+        items=items,
+        warnings=request.warnings(),
+    )
+    if not confirmed:
+        return None
+    if assessed is None:
+        raise ValueError("The update could not be prepared for review.")
+    return assessed
+
+
+def _statuses(request: AddFilesRequest, issues: tuple[JobIssue, ...]) -> dict[str, str]:
+    codes = {issue.code for issue in issues}
+    statuses = {
+        "source": "missing" if "ADD_FILES_SOURCE_REQUIRED" in codes else "ready",
+        "files": "missing" if "ADD_FILES_INPUT_REQUIRED" in codes else "ready",
+        "unlock": "missing" if "ADD_FILES_UNLOCK_REQUIRED" in codes else "ready",
+        "freshness": "ready" if request.answered else "missing",
+        "output": "ready",
+        "advanced": "warning" if request.qr_chunk_size is not None else "optional",
+    }
+    if issue := request.assessment_issue:
+        statuses[issue.section or "source"] = "blocked"
+    return statuses
+
+
+def _advanced(request: AddFilesRequest, assessed: AssessedAddFilesRun | None, shards: str) -> str:
+    if assessed:
+        config = assessed.output_settings.config
+        return f"{shards}, {config.paper_size} {config.design_name}"
+    parts = [shards]
+    if request.base_dir is not None:
+        parts.append(f"base {display_path(request.base_dir)}")
+    if request.qr_chunk_size is not None:
+        parts.append(f"QR {request.qr_chunk_size} bytes")
+    return ", ".join(parts)
+
+
+def _plan_rows(assessed: AssessedAddFilesRun, destination: Path | None) -> list[tuple[str, str]]:
+    prepared, encrypted = assessed.prepared, assessed.encrypted
+    stats, settings = encrypted.built.stats, assessed.output_settings
+    config = settings.config
+    return [
+        ("Next update", f"{prepared.next_index:02d}"),
+        ("Recovery chain", _chain(prepared.source.update_mode, prepared.next_index)),
+        (
+            "File changes",
+            f"{len(prepared.diff.changed_paths)} changed, {len(prepared.diff.new_paths)} new, "
+            f"{len(prepared.diff.unchanged_paths)} unchanged",
+        ),
+        ("Chunk reuse", f"{stats.new_chunks} new, {stats.reused_chunks} reused"),
+        ("Parent fingerprint", prepared.source.chain.head_doc_hash.hex()),
+        ("New fingerprint", encrypted.doc_hash.hex()),
+        ("Update folder", str(destination)),
+        (
+            "Print layout",
+            f"{config.paper_size}, {config.design_name}, {settings.qr_chunk_size} bytes per QR",
+        ),
+    ]
+
+
+def _chain(mode: UpdateMode, index: int) -> str:
+    if mode == UpdateMode.CUMULATIVE:
+        return (
+            f"Keep the original backup and update {index:02d}, plus your shards and kit. "
+            "Earlier updates are only needed to restore earlier versions."
+        )
+    return f"Recovery requires the original backup and updates 01 through {index:02d}."
+
+
+def _print_update(
+    request: AddFilesRequest,
+    assessed: AssessedAddFilesRun,
+    execution: service.AddFilesExecutionResult,
+) -> None:
+    result = execution.executed
+    prepared, encrypted = assessed.prepared, assessed.encrypted
+    stats = encrypted.built.stats
+    mode = prepared.source.update_mode
+    details = [
+        ("Update mode", mode.value),
+        ("Update index", str(result.index)),
+        ("Document ID", result.doc_id.hex()),
+        ("New full fingerprint", execution.doc_hash),
+        ("Parent update index", str(prepared.source.chain.head_index)),
+        ("Parent full fingerprint", prepared.source.chain.head_doc_hash.hex()),
+        ("Update output folder", str(result.final_dir)),
+        ("Changed paths", str(len(prepared.diff.changed_paths))),
+        ("New paths", str(len(prepared.diff.new_paths))),
+        ("Unchanged selected paths", str(len(prepared.diff.unchanged_paths))),
+        ("Included file bytes", str(stats.file_bytes)),
+        ("New chunks", str(stats.new_chunks)),
+        ("Reused chunks", str(stats.reused_chunks)),
+        ("Update payload bytes", str(encrypted.plaintext_size)),
+        ("Encrypted update bytes", str(len(encrypted.ciphertext))),
+    ]
+    steps = []
+    message = f"Added files as backup update {result.index:02d}"
+    sheets = execution.recovery_sheets
+    if execution.partial:
+        message += ", but shards were not created"
+        details.append(("Shards", f"Not created: {sheets.error}"))
+        steps.append(
+            "The update is saved. Use Replace shards with its new fingerprint "
+            "to create the missing shards. Do not repeat Add files."
+        )
+    elif sheets.status == "created":
+        details.append(
+            (
+                "Shards",
+                f"{request.recovery_sheet_count} created; "
+                f"{request.recovery_threshold} needed to restore",
+            )
+        )
+        steps.append("Keep the new shards separate from the backup and from one another.")
+    output.print_result(
+        f"{message}.",
+        execution.output_paths,
+        (
+            *steps,
+            _chain(mode, result.index),
+            "Use Rebuild to combine the backup and updates into a new set of documents.",
+            "Save the new fingerprint as the expected latest version before the next update.",
+            "Print every new PDF at 100% (actual size).",
+            "Test recovery from scans of the new pages with the reusable recovery kit.",
+        ),
+        details=details,
+        style="yellow" if execution.partial else "green",
     )
 
 

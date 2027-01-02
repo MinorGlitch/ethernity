@@ -1,0 +1,12 @@
+# Tokyo Night, github.com/folke/tokyonight.nvim
+background = "#1a1b26"
+foreground = "#c0caf5"
+red = "#f7768e"
+orange = "#ff9e64"
+green = "#9ece6a"
+cyan = "#7dcfff"
+blue = "#7aa2f7"
+magenta = "#bb9af7"
+accent = "#7aa2f7"
+second = "#bb9af7"
+key = "#e0af68"

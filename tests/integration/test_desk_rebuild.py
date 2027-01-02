@@ -1,0 +1,87 @@
+"""A backup rebuilt on the screens of the desk holds the newest files, and new sheets open it."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from pypdf import PdfReader
+
+from ethernity.jobs.shared.backup_facts import BackupResult
+from tests.support.commands import backup_folder, run_command
+from tests.support.desk import Host, contents
+from tests.support.opened_backup import open_backup
+
+SIZE = "384"
+
+
+def back_up_twice(records: Path, old: Path) -> dict[str, bytes]:
+    """Make a backup with sheets and one update of it, both in ``old``, with ``ethernity run``."""
+
+    original = backup_folder(records, old, "--qr-chunk-size", SIZE)
+    (records / "notes.txt").write_bytes(b"The key is under the fourth pot.\n")
+    (records / "legal" / "deed.pdf").write_bytes(b"deed" * 100)
+    pages = [part for sheet in _sheets(original)[:2] for part in ("--recovery-document", sheet)]
+    pages += ["--scan", original / "qr_document.pdf", "--allow-stale-head"]
+    run_command(
+        [
+            "add-files",
+            *pages,
+            "--input-dir",
+            records,
+            "--base-dir",
+            records,
+            "--output-dir",
+            old / "update-01",
+            "--qr-chunk-size",
+            SIZE,
+            "--yes",
+        ]
+    )
+    return contents(records)
+
+
+def _sheets(backup: Path) -> list[Path]:
+    return sorted(backup.glob("shard-*.pdf"))
+
+
+async def rebuild(folder: Path) -> None:
+    async with open_backup(folder, task="rebuild", host=Host()) as desk:
+        await desk.open("old")
+        # The sheets lie among the pages, so nobody has to type or load anything.
+        await desk.wait_to_see("signed, unlocked", "deed.pdf", "1 question left", timeout=120)
+        await desk.press("n")
+        await desk.wait_to_see("pages and new shards", "Review pages  r", timeout=120)
+        await desk.press("r")
+        await desk.wait_to_see("Create this new backup?", "enter go", timeout=120)
+        assert desk.sees("with everything up to update 01", "The passphrase stays the same")
+        await desk.press("enter")
+        await desk.wait_to_see("Your new backup is ready", "enter go", timeout=120)
+        assert desk.sees("Keep the old shards safe or destroy them")
+        ending = desk.host.screen.ending
+        assert ending is not None and ending.kind == "done"
+        [made] = folder.glob("backup-*")
+        pdfs = list(made.glob("*.pdf"))
+        assert isinstance(ending.result, BackupResult)
+        assert set(ending.result.output_paths) == set(pdfs)
+        pages = sum(len(PdfReader(pdf).pages) for pdf in pdfs)
+        assert desk.sees(f"{len(pdfs)} PDFs, {pages} pages, all checked")
+
+
+async def test_a_backup_with_an_update_is_rebuilt_on_the_desk_and_restores_the_same_files(
+    tmp_path: Path, desk_records: Path
+) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    newest = back_up_twice(desk_records, work / "old")
+    old = contents(work / "old")
+
+    await rebuild(work)
+
+    [made] = work.glob("backup-*")
+    sheets = _sheets(made)
+    assert len(sheets) == 3
+    assert contents(work / "old") == old
+    unlock = [part for sheet in sheets[:2] for part in ("--recovery-document", sheet)]
+    back = tmp_path / "back"
+    run_command(["restore", "--scan", made / "qr_document.pdf", *unlock, "--output", back, "--yes"])
+    assert contents(back) == newest

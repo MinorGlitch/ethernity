@@ -115,7 +115,6 @@ export async function recoverLatestFromPlaintextDocuments(
       freshnessScope: null,
       freshnessDecision,
       ...recoveryTrustDetails(target, root.extracted.manifest),
-      decryptedBackup: root.document.plaintext,
       replayTarget: rootOnly ? "root" : "latest",
       suppliedDocumentCount: documents.length,
     };
@@ -214,7 +213,6 @@ export async function recoverLatestFromPlaintextDocuments(
     freshnessScope: selectedHeaders.length ? "supplied_carriers_only" : null,
     freshnessDecision,
     ...recoveryTrustDetails(target, root.extracted.manifest),
-    decryptedBackup: root.document.plaintext,
     replayTarget: target.kind === "latest" ? "latest" : "extension",
     suppliedDocumentCount: documents.length,
   };

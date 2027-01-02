@@ -1,0 +1,7 @@
+# matugen template for an Ethernity theme. See docs/themes.md.
+# Green and orange are left out, because Material colors have none: they stay the usual ones.
+background = "{{colors.surface.default.hex}}"
+foreground = "{{colors.on_surface.default.hex}}"
+red = "{{colors.error.default.hex}}"
+accent = "{{colors.primary.default.hex}}"
+second = "{{colors.tertiary.default.hex}}"

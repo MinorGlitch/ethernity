@@ -5,13 +5,13 @@ from pathlib import Path
 
 import pytest
 
+from ethernity.app.desk.preferences import SETTINGS, SettingsTaskState, save_settings
 from ethernity.config import load_app_config
 from ethernity.config.editing.models import ConfigPatchError
 from ethernity.config.editing.service import apply_config_patch, get_config_snapshot
 from ethernity.config.editing.toml_writer import update_config_toml
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.config.validation import CONFIG_VALUE_FIELDS, assess_config_values
-from ethernity.tasks.settings import SETTING_DESCRIPTORS, SettingsTaskState
 
 
 @pytest.fixture
@@ -65,8 +65,10 @@ def test_invalid_values_are_rejected_by_every_caller_and_remain_editable(
     with pytest.raises(ValueError):
         load_app_config(config_file)
     current = SettingsTaskState.from_current(config_file)
-    assert not current.validate_task().ready
-    assert any(issue.section == section for issue in current.validate_task().issues)
+    assert any(issue.section == section for issue in current.errors())
+    refused = save_settings(current)
+    assert refused.problem is not None and refused.settings.save_pending
+    assert config_file.read_text() == original
     for key, value in changes.items():
         assert current.setting_value(key) == value
     with pytest.raises(ConfigPatchError) as raised:
@@ -76,7 +78,7 @@ def test_invalid_values_are_rejected_by_every_caller_and_remain_editable(
 
 
 def test_all_editable_fields_have_one_constraint_definition() -> None:
-    assert CONFIG_VALUE_FIELDS == {".".join(descriptor.path) for descriptor in SETTING_DESCRIPTORS}
+    assert CONFIG_VALUE_FIELDS == {".".join(setting.path) for setting in SETTINGS.values()}
 
 
 def test_normalization_agrees_across_callers_and_preserves_path_case(config_file: Path) -> None:
@@ -89,7 +91,7 @@ def test_normalization_agrees_across_callers_and_preserves_path_case(config_file
     raw = copy.deepcopy(state.values)
     config_file.write_text(update_config_toml(config_file.read_text(), raw))
 
-    assert state.validate_task().ready
+    assert not state.errors()
     loaded = load_app_config(config_file)
     assert loaded.paper_size == "LETTER"
     assert loaded.qr_config.error == "Q"
@@ -139,7 +141,7 @@ def test_invalid_sections_report_one_issue_and_reject_unknown_repair_fields(
     config_file.write_text('qr = 7\n[defaults.backup]\nqr_payload_codec = "raw"\n')
     state = SettingsTaskState.from_current(config_file)
     assert state.values["qr"] == 7
-    assert not state.validate_task().ready
+    assert state.errors()
     with pytest.raises(ConfigPatchError) as raised:
         apply_config_patch(config_file, {"values": {"qr": {"unknown": 1}}})
     assert raised.value.code == "CONFIG_UNKNOWN_FIELD"

@@ -14,38 +14,12 @@ import { buildFrame } from "./protocol_test_data.mjs";
 import {
   ROOT_SIGN_PUB,
   buildRootPlaintext,
-  buildExtensionPlaintext,
+  storeWithUpdate,
   createStore,
   addSingleFrameDocument,
   docIdForCiphertext,
   verifiedSignature,
 } from "./extension_test_data.mjs";
-
-test("browser decrypt action does not rewrite an exact mnemonic-shaped secret", async () => {
-  const store = createStore();
-  const state = store.getState();
-  const words = [...Array(11).fill("abandon"), "about"];
-  const exactPassphrase = words.join("  ");
-  state.agePassphrase = exactPassphrase;
-  const rootCiphertext = Uint8Array.of(0x5d);
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  addSingleFrameDocument(state, { ciphertext: rootCiphertext });
-  const attemptedPassphrases = [];
-
-  await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
-    async decrypt(_ciphertext, passphrase) {
-      attemptedPassphrases.push(passphrase);
-      assert.equal(passphrase, exactPassphrase);
-      return rootPlaintext;
-    },
-    verifySignature: verifiedSignature,
-  });
-
-  assert.deepEqual(attemptedPassphrases, [exactPassphrase]);
-  assert.equal(store.getState().extractedFiles.length > 0, true);
-});
 
 test("browser decrypt action does not apply stale results after reset", async () => {
   const store = createStore();
@@ -65,7 +39,7 @@ test("browser decrypt action does not apply stale results after reset", async ()
     releaseDecrypt = resolve;
   });
 
-  const decryptTask = decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
+  const decryptTask = decryptCiphertext(store.dispatch, store.getState, {
     async decrypt() {
       markDecryptStarted();
       await decryptGate;
@@ -95,7 +69,7 @@ test("browser reset aborts active scrypt work", async () => {
   });
   let observedSignal = null;
 
-  const decryptTask = decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
+  const decryptTask = decryptCiphertext(store.dispatch, store.getState, {
     decrypt(_ciphertext, _passphrase, { signal }) {
       observedSignal = signal;
       started();
@@ -106,7 +80,7 @@ test("browser reset aborts active scrypt work", async () => {
     verifySignature: verifiedSignature,
   });
   await decryptStarted;
-  resetAll(store.dispatch.bind(store));
+  resetAll(store.dispatch);
   await decryptTask;
 
   assert.equal(observedSignal?.aborted, true);
@@ -115,20 +89,11 @@ test("browser reset aborts active scrypt work", async () => {
 });
 
 test("browser decrypt action preserves supplied-document decrypt failures", async () => {
-  const store = createStore();
-  const state = store.getState();
-  state.agePassphrase = "pw";
-  const rootCiphertext = Uint8Array.of(0x5d);
-  const extensionCiphertext = Uint8Array.of(0x5e);
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  addSingleFrameDocument(state, { ciphertext: rootCiphertext });
-  addSingleFrameDocument(state, { ciphertext: extensionCiphertext });
+  const { store, root } = storeWithUpdate(0x5d, 0x5e, "one");
 
-  await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
+  await decryptCiphertext(store.dispatch, store.getState, {
     async decrypt(ciphertext) {
-      if (bytesToHex(ciphertext) === bytesToHex(rootCiphertext)) return rootPlaintext;
+      if (bytesToHex(ciphertext) === bytesToHex(root.ciphertext)) return root.plaintext;
       throw new Error("damaged age payload");
     },
     verifySignature: verifiedSignature,
@@ -137,39 +102,17 @@ test("browser decrypt action preserves supplied-document decrypt failures", asyn
   const finalState = store.getState();
   assert.equal(finalState.extractedFiles.length > 0, false);
   assert.equal(finalState.decryptStatus.type, "error");
-  assert.match(
-    finalState.decryptStatus.details[0],
-    /one or more supplied backup documents could not be decrypted/,
-  );
+  assert.equal(finalState.decryptStatus.code, "SUPPLIED_DOCUMENT_FAILED");
 });
 
 test("browser decrypt action rejects latest target with stale expected head doc hash", async () => {
-  const store = createStore();
+  const { store, plaintextFor } = storeWithUpdate(0x75, 0x76, "one");
   const state = store.getState();
-  state.agePassphrase = "pw";
-  const rootCiphertext = Uint8Array.of(0x75);
-  const ext1Ciphertext = Uint8Array.of(0x76);
-  const rootPlaintext = buildRootPlaintext([
-    { path: "a.txt", data: new TextEncoder().encode("root") },
-  ]);
-  const rootDocHash = blake2b256(rootCiphertext);
-  const ext1Plaintext = buildExtensionPlaintext({
-    index: 1,
-    parentDocHash: rootDocHash,
-    rootDocHash,
-    files: [{ path: "a.txt", data: new TextEncoder().encode("one") }],
-  });
   state.extensionTargetText = "latest";
   state.expectedHeadDocHashText = bytesToHex(new Uint8Array(32).fill(0xdd));
-  addSingleFrameDocument(state, { ciphertext: rootCiphertext });
-  addSingleFrameDocument(state, { ciphertext: ext1Ciphertext });
 
-  await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
-    async decrypt(ciphertext) {
-      if (bytesToHex(ciphertext) === bytesToHex(rootCiphertext)) return rootPlaintext;
-      if (bytesToHex(ciphertext) === bytesToHex(ext1Ciphertext)) return ext1Plaintext;
-      throw new Error("unexpected ciphertext");
-    },
+  await decryptCiphertext(store.dispatch, store.getState, {
+    decrypt: plaintextFor,
     verifySignature: verifiedSignature,
   });
 
@@ -189,7 +132,7 @@ test("browser decrypt action rejects invalid extension target input before decry
   state.extensionTargetText = "not-a-target";
   addSingleFrameDocument(state, { ciphertext: Uint8Array.of(0x7d) });
 
-  await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
+  await decryptCiphertext(store.dispatch, store.getState, {
     async decrypt() {
       throw new Error("decrypt should not be called");
     },
@@ -227,7 +170,7 @@ test("browser decrypt action rejects conflicting AUTH payloads", async () => {
     ),
   );
 
-  await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
+  await decryptCiphertext(store.dispatch, store.getState, {
     async decrypt() {
       throw new Error("decrypt should not be called");
     },
@@ -237,7 +180,7 @@ test("browser decrypt action rejects conflicting AUTH payloads", async () => {
   const finalState = store.getState();
   assert.equal(finalState.decryptStatus.type, "error");
   assert.match(finalState.decryptStatus.lines[0], /Two AUTH sections/);
-  assert.deepEqual(finalState.decryptStatus.details, ["conflicting AUTH frames detected"]);
+  assert.equal(finalState.decryptStatus.code, "AUTH_CONFLICT");
 });
 
 test("browser decrypt action rejects malformed AUTH payloads", async () => {
@@ -261,7 +204,7 @@ test("browser decrypt action rejects malformed AUTH payloads", async () => {
     ),
   );
 
-  await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
+  await decryptCiphertext(store.dispatch, store.getState, {
     async decrypt() {
       throw new Error("decrypt should not be called");
     },
@@ -272,7 +215,7 @@ test("browser decrypt action rejects malformed AUTH payloads", async () => {
   assert.equal(documentCounts(finalState).authErrors, 1);
   assert.equal(finalState.decryptStatus.type, "error");
   assert.match(finalState.decryptStatus.lines[0], /An AUTH section could not be read/);
-  assert.deepEqual(finalState.decryptStatus.details, ["invalid AUTH frames detected"]);
+  assert.equal(finalState.decryptStatus.code, "AUTH_PAYLOAD_INVALID");
 });
 
 test("mixed document failures retain their cause and cannot trigger passphrase retry", async () => {
@@ -282,7 +225,7 @@ test("mixed document failures retain their cause and cannot trigger passphrase r
   addSingleFrameDocument(state, { ciphertext: Uint8Array.of(0x5e) });
   addSingleFrameDocument(state, { ciphertext: Uint8Array.of(0x5f) });
   let attempts = 0;
-  await decryptCiphertext(store.dispatch.bind(store), store.getState.bind(store), {
+  await decryptCiphertext(store.dispatch, store.getState, {
     async decrypt(ciphertext) {
       attempts += 1;
       throw ciphertext[0] === 0x5e
@@ -294,7 +237,6 @@ test("mixed document failures retain their cause and cannot trigger passphrase r
   assert.equal(attempts, 2);
   assert.equal(store.getState().decryptStatus.code, "DOCUMENT_INTEGRITY_FAILED");
   assert.match(store.getState().decryptStatus.lines[0], /integrity check/);
-  assert.deepEqual(store.getState().decryptStatus.details, ["decrypt password invalid passphrase"]);
 });
 
 test("a pre-reset decrypt completion cannot replace a newer running recovery", async () => {

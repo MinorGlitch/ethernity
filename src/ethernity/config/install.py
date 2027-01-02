@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import errno
 import json
+import os
 import re
 import shutil
 import tomllib
@@ -137,6 +138,19 @@ def init_user_config() -> Path:
     if not _ensure_user_config(paths):
         raise OSError(f"unable to create config dir at {paths.user_config_dir}")
     return paths.user_config_dir
+
+
+def migrate_existing_user_config() -> None:
+    """Add new options to the user's config file when there is one.
+
+    Without this, a file from an older version gets them only once something is saved or run.
+    """
+
+    try:
+        _migrate_user_config(build_config_paths().user_config_path)
+    except (OSError, UnicodeDecodeError):
+        # The file stays as it is. Whoever reads it says what is wrong with it.
+        return
 
 
 def user_config_needs_init() -> bool:
@@ -429,9 +443,16 @@ def _migrate_user_config(path: Path) -> bool:
     if not backup_path.exists():
         shutil.copyfile(path, backup_path)
 
-    temp_path = path.with_name(f"{path.name}.tmp")
-    temp_path.write_text(updated, encoding="utf-8")
-    temp_path.replace(path)
+    # The file may be a link to one that is kept elsewhere. It stays one where that is possible.
+    target = path.resolve()
+    if not os.access(target.parent, os.W_OK):
+        target = path
+    newline = "\r\n" if b"\r\n" in path.read_bytes() else "\n"
+    temp_path = target.with_name(f"{target.name}.tmp")
+    temp_path.write_text(updated, encoding="utf-8", newline=newline)
+    # A file that only its owner may read stays one.
+    shutil.copymode(target, temp_path)
+    temp_path.replace(target)
     return True
 
 
@@ -494,11 +515,61 @@ def _inject_missing_backup_qr_payload_codec(text: str) -> str | None:
     return line_ending.join(lines) + line_ending
 
 
+_UPDATES_TABLE = (
+    "[updates]",
+    "# true: the app asks GitHub once a day whether a new version is out. "
+    '"ethernity run" never does.',
+    "check = false",
+)
+
+
+def _add_missing_update_check(text: str) -> str | None:
+    """Add `updates.check`, turned off, when it is absent."""
+
+    try:
+        updates = tomllib.loads(text).get("updates")
+        if updates is None:
+            separator = "\n" if text.strip() else ""
+            return "\n".join((text.rstrip("\n") + separator, *_UPDATES_TABLE)).lstrip("\n") + "\n"
+        if not isinstance(updates, dict) or "check" in updates:
+            return None
+        changed = _upsert_table_key(text, table="updates", key="check", value="false")
+        # An inline table can't be added to this way.
+        return changed if "check" in tomllib.loads(changed)["updates"] else None
+    except tomllib.TOMLDecodeError:
+        return None
+
+
+def _add_missing_theme(text: str) -> str | None:
+    """Add `ui.theme` and `ui.see_through`, with the usual look, when they are absent."""
+
+    try:
+        before = tomllib.loads(text)
+        interface = before.get("ui", {})
+        if not isinstance(interface, dict):
+            return None
+        usual = {"theme": "ethernity", "see_through": False}
+        added = {key: value for key, value in usual.items() if key not in interface}
+        changed = text
+        for key, value in added.items():
+            changed = _upsert_table_key(changed, table="ui", key=key, value=json.dumps(value))
+        # An inline table can't be added to this way.
+        done = tomllib.loads(changed) == {**before, "ui": {**interface, **added}}
+    except tomllib.TOMLDecodeError:
+        return None
+    return changed if done and added else None
+
+
 _CONFIG_MIGRATIONS: tuple[ConfigMigrationStep, ...] = (
     ConfigMigrationStep(
         migration_id="2026_03_defaults_backup_qr_payload_codec",
         apply=_inject_missing_backup_qr_payload_codec,
     ),
+    ConfigMigrationStep(
+        migration_id="2026_12_updates_check",
+        apply=_add_missing_update_check,
+    ),
+    ConfigMigrationStep(migration_id="2026_12_ui_theme", apply=_add_missing_theme),
 )
 
 

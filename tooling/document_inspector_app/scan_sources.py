@@ -7,8 +7,8 @@ from pathlib import Path
 from PIL import ImageGrab
 
 from ethernity.encoding.framing import Frame
+from ethernity.jobs.shared.recovery.frame_inputs import frame_from_scanned_payload
 from ethernity.qr.scan import QrScanError, _load_decoder, scan_qr_payloads
-from ethernity.workflows.recovery.frame_inputs import frame_from_scanned_payload
 
 from .constants import SCAN_SUFFIXES
 from .formatting import payload_lines_from_frames

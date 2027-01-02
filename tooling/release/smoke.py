@@ -31,34 +31,42 @@ def check_glibc(directory: Path) -> None:
             raise ValueError(f"{path} requires glibc newer than 2.35: {sorted(required)}")
 
 
+def restore_command(binary: str, fixture: Path, output: Path) -> list[str]:
+    scans = [
+        "chain/qr_document.pdf",
+        *sorted(
+            path.relative_to(FIXTURE).as_posix()
+            for path in (FIXTURE / "chain/extensions/01").glob("qr_document-01-*.pdf")
+        ),
+    ]
+    if len(scans) < 2:
+        raise ValueError("missing root or extension smoke fixture")
+    args = [binary, "run", "restore"]
+    for scan in scans:
+        args.extend(["--scan", (fixture / scan).as_posix()])
+    args.extend(["--passphrase", "stable-v1_2-extension-passphrase"])
+    return [*args, "--output", str(output), "--yes"]
+
+
+def expected_files() -> dict[str, str]:
+    return json.loads((FIXTURE / "snapshot.json").read_text(encoding="utf-8"))["states"][
+        "extension_01"
+    ]
+
+
 def smoke(binary: str) -> None:
     subprocess.run([binary, "--help"], check=True)
     subprocess.run([binary, "--version"], check=True)
     smoke_browser(binary)
-    scans = [
-        FIXTURE / "chain/qr_document.pdf",
-        *sorted((FIXTURE / "chain/extensions/01").glob("qr_document-01-*.pdf")),
-    ]
-    if len(scans) < 2:
-        raise ValueError("missing root or extension smoke fixture")
     with tempfile.TemporaryDirectory() as directory:
         output = Path(directory) / "recovered"
-        args = [binary, "run", "restore"]
-        for scan in scans:
-            args.extend(["--scan", str(scan)])
-        args.extend(
-            ["--passphrase", "stable-v1_2-extension-passphrase", "--output", str(output), "--yes"]
-        )
-        subprocess.run(args, check=True)
-        expected = json.loads((FIXTURE / "snapshot.json").read_text(encoding="utf-8"))["states"][
-            "extension_01"
-        ]
+        subprocess.run(restore_command(binary, FIXTURE, output), check=True)
         actual = {
             path.relative_to(output).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in output.rglob("*")
             if path.is_file()
         }
-        if actual != expected:
+        if actual != expected_files():
             raise ValueError("packaged executable did not recover the exact frozen file contents")
 
 

@@ -2,25 +2,24 @@ import { documentCounts } from "../app/documents/store.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { FRAME_TYPE_AUTH, FRAME_TYPE_MAIN } from "../app/constants.js";
+import { documentIdentityFromCiphertext } from "../app/documents/identity.js";
 import { addFrame } from "../app/frames_apply.js";
 import { collectedRecoveryDocuments } from "../app/frames_cipher.js";
 import { decodeFrame } from "../app/frames_protocol.js";
-import { parseAutoPayload } from "../app/frames_parse.js";
+import { parsePages } from "../app/frames_parse.js";
 import { createInitialState } from "../app/state/initial.js";
-import {
-  selectActionState,
-  selectFrameCollectionComplete,
-  selectFrameDiagnostics,
-} from "../app/state/selectors.js";
+import { selectActionState, selectProgress } from "../app/state/selectors.js";
 import { encodeCbor } from "../lib/cbor.js";
 import { blake2b256 } from "../lib/blake2b.js";
 import { bytesToHex } from "../lib/bytes.js";
-import { buildFrame } from "./protocol_test_data.mjs";
+import { buildFrame, primaryDocumentRecord } from "./protocol_test_data.mjs";
 import {
   EXT1_DOC_ID,
+  OTHER_SIGN_PUB,
   ROOT_SIGN_PUB,
   SIGNATURE,
   addSingleFrameDocument,
+  docIdForCiphertext,
 } from "./extension_test_data.mjs";
 
 test("browser action state blocks latest recovery for AUTH-only extension records", () => {
@@ -51,7 +50,7 @@ test("browser action state blocks latest recovery for AUTH-only extension record
   assert.equal(selectActionState(state).canDecryptCiphertext, true);
 });
 
-test("invalid AUTH payloads block recovery without a second error display", () => {
+test("invalid AUTH payloads block recovery", () => {
   const state = createInitialState();
   const frame = buildFrame({
     frameType: FRAME_TYPE_AUTH,
@@ -59,18 +58,13 @@ test("invalid AUTH payloads block recovery without a second error display", () =
     data: Uint8Array.of(0xff),
   });
 
-  const added = parseAutoPayload(state, Buffer.from(frame).toString("base64").replace(/=+$/, ""));
-  const diagnostics = selectFrameDiagnostics(state);
+  const added = parsePages(state, Buffer.from(frame).toString("base64").replace(/=+$/, ""));
 
   assert.equal(added, 0);
   assert.equal(documentCounts(state).authErrors, 1);
   state.agePassphrase = "pw";
   assert.equal(selectActionState(state).canDecryptCiphertext, false);
   assert.match(selectActionState(state).decryptDisabledReason, /AUTH section could not be read/);
-  assert.equal(
-    diagnostics.some((item) => item.tone === "error"),
-    false,
-  );
 });
 
 test("collected recovery documents reject frame doc_id not derived from ciphertext", () => {
@@ -109,17 +103,45 @@ test("collected recovery documents reject AUTH frames without MAIN documents", (
   assert.throws(() => collectedRecoveryDocuments(state), /Add the MAIN section/);
 });
 
-test("encrypted file download is disabled for multi-document scans", () => {
-  const state = createInitialState();
-  addSingleFrameDocument(state, { ciphertext: Uint8Array.of(0xa1) });
-  addSingleFrameDocument(state, { ciphertext: Uint8Array.of(0xa2) });
+test("frame collection reports a second AUTH section with other signed fields", () => {
+  const ciphertext = Uint8Array.of(0x19);
+  for (const [field, value] of [
+    ["pub", OTHER_SIGN_PUB],
+    ["hash", new Uint8Array(32).fill(0xaa)],
+  ]) {
+    const state = createInitialState();
+    addSingleFrameDocument(state, { ciphertext });
+    const auth = {
+      version: 1,
+      hash: blake2b256(ciphertext),
+      pub: ROOT_SIGN_PUB,
+      sig: SIGNATURE,
+      [field]: value,
+    };
+    addFrame(
+      state,
+      decodeFrame(
+        buildFrame({
+          frameType: FRAME_TYPE_AUTH,
+          docId: docIdForCiphertext(ciphertext),
+          data: encodeCbor(auth),
+        }),
+      ),
+    );
 
-  const actionState = selectActionState(state);
+    assert.equal(documentCounts(state).authDuplicates, 0, field);
+    assert.equal(documentCounts(state).authConflicts, 1, field);
+    assert.equal(primaryDocumentRecord(state).authStatus, "conflicting auth payloads", field);
+    state.agePassphrase = "pw";
+    assert.equal(selectActionState(state).canDecryptCiphertext, false, field);
+    assert.match(selectActionState(state).decryptDisabledReason, /Two AUTH sections/, field);
+  }
+});
 
-  assert.equal(actionState.canDownloadCipher, false);
-  assert.equal(
-    actionState.downloadCipherDisabledReason,
-    "Encrypted file download is only available for one backup document.",
+test("ciphertext identity rejects non-byte inputs", () => {
+  assert.throws(
+    () => documentIdentityFromCiphertext("ciphertext"),
+    /document ciphertext must be bytes/,
   );
 });
 
@@ -145,10 +167,7 @@ test("browser action state accepts the inline latest head hash", () => {
   state.extensionTargetText = `latest:${"ab".repeat(32)}`;
   addSingleFrameDocument(state, { ciphertext: Uint8Array.of(0xa1) });
 
-  const actionState = selectActionState(state);
-
-  assert.equal(actionState.freshnessDecisionReady, true);
-  assert.equal(actionState.canDecryptCiphertext, true);
+  assert.equal(selectActionState(state).canDecryptCiphertext, true);
 });
 
 test("multi-document collection waits for incomplete extensions before latest recovery", () => {
@@ -169,22 +188,9 @@ test("multi-document collection waits for incomplete extensions before latest re
   );
 
   state.expectedHeadDocHashText = bytesToHex(blake2b256(Uint8Array.of(0xa3)));
-  const latestActionState = selectActionState(state);
-  assert.equal(selectFrameCollectionComplete(state), false);
-  assert.equal(latestActionState.canDecryptCiphertext, false);
-  assert.equal(latestActionState.canDecryptRootOnly, true);
+  assert.equal(selectProgress(state).complete, false);
+  assert.equal(selectActionState(state).canDecryptCiphertext, false);
 
   state.extensionTargetText = "root";
   assert.equal(selectActionState(state).canDecryptCiphertext, true);
-});
-
-test("root recovery requires its own valid target even when latest has an inline fingerprint", () => {
-  const state = createInitialState();
-  state.agePassphrase = "pw";
-  state.extensionTargetText = `latest:${"ab".repeat(32)}`;
-  addSingleFrameDocument(state, { ciphertext: Uint8Array.of(0xa1) });
-  assert.equal(selectActionState(state).canDecryptCiphertext, true);
-  assert.equal(selectActionState(state).canDecryptRootOnly, false);
-  state.expectedHeadDocHashText = "ab".repeat(32);
-  assert.equal(selectActionState(state).canDecryptRootOnly, true);
 });

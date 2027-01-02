@@ -1,0 +1,256 @@
+{
+  "name": "seal",
+  "template": {
+    "styles": {
+      "title": {"family": "Times", "size_pt": 26, "style": "B", "color": "#0b3d1a"},
+      "body": {"family": "Helvetica", "size_pt": 10, "color": "#222222"},
+      "strong": {"family": "Helvetica", "size_pt": 10, "style": "B", "color": "#8f1d1d"},
+      "numeral": {"family": "Times", "size_pt": 30, "style": "B", "color": "#8f1d1d"},
+      "rim": {"family": "Public Sans", "size_pt": 7.5, "style": "B", "color": "#ffffff", "char_spacing_pt": 0.8},
+      "spine": {"family": "Courier", "size_pt": 8, "color": "#1c5a3a", "char_spacing_pt": 0.5},
+      "stamp": {"family": "Helvetica", "size_pt": 11, "style": "B", "color": "#8f1d1d"},
+      "heading": {"family": "Helvetica", "size_pt": 8, "style": "B", "color": "#0b3d1a"},
+      "payload": {"family": "Courier", "size_pt": 8, "color": "#222222"}
+    },
+    "components": {
+      "sprig": [
+        {
+          "key": "leaves",
+          "kind": "path",
+          "box": [0, 0, 20, 20],
+          "fill": "#1c5a3a",
+          "stroke": "#0b3d1a",
+          "line_width": 0.15,
+          "path": {
+            "proportional": true,
+            "outlines": [
+              [[10, 20], [2, 16, 2, 8, 8, 4], [12, 8, 14, 14, 10, 20]],
+              [[10, 10], [14, 8, 18, 5, 20, 0], [15, 1, 11, 4, 10, 10]]
+            ]
+          }
+        }
+      ],
+      "emblem": [
+        {
+          "key": "rim",
+          "kind": "path",
+          "box": [0, 0, 56, 56],
+          "fill": "#1c5a3a",
+          "path": {
+            "proportional": true,
+            "outlines": [
+              [
+                [28, 1],
+                [42.91, 1, 55, 13.09, 55, 28],
+                [55, 42.91, 42.91, 55, 28, 55],
+                [13.09, 55, 1, 42.91, 1, 28],
+                [1, 13.09, 13.09, 1, 28, 1]
+              ],
+              [
+                [28, 8],
+                [16.95, 8, 8, 16.95, 8, 28],
+                [8, 39.05, 16.95, 48, 28, 48],
+                [39.05, 48, 48, 39.05, 48, 28],
+                [48, 16.95, 39.05, 8, 28, 8]
+              ]
+            ]
+          }
+        },
+        {
+          "key": "name",
+          "kind": "text",
+          "box": [0, 0, 56, 56],
+          "style": "rim",
+          "text": "{copy_title_upper}",
+          "align": "center",
+          "fit": "shrink",
+          "arc": {"center": [28, 28], "radius": 22.3, "sweep": 160}
+        },
+        {
+          "key": "identifier",
+          "kind": "text",
+          "box": [0, 0, 56, 56],
+          "style": "rim",
+          "text": "{doc_id}",
+          "align": "center",
+          "fit": "shrink",
+          "arc": {"center": [28, 28], "radius": 22.3, "at": 90, "sweep": 160, "direction": "counterclockwise"}
+        }
+      ],
+      "margin": [
+        {
+          "key": "spine",
+          "kind": "text",
+          "box": [7, 285, 220, 5],
+          "style": "spine",
+          "text": "{document_id_label_upper} {doc_id}",
+          "angle": -90,
+          "fit": "shrink"
+        },
+        {
+          "key": "rule",
+          "kind": "path",
+          "box": [14, 14, 1, 271],
+          "stroke": "#1c5a3a",
+          "path": {"closed": false, "outlines": [[[0, 0], [0, 271]]]}
+        },
+        {
+          "key": "bead",
+          "kind": "path",
+          "box": [12.5, 40, 3, 3],
+          "fill": "#1c5a3a",
+          "repeat": 6,
+          "step": [0, 45],
+          "path": {"proportional": true, "outlines": [[[1.5, 0], [3, 1.5], [1.5, 3], [0, 1.5]]]}
+        }
+      ],
+      "introduction": [
+        {"key": "sprig", "kind": "group", "ref": "sprig", "box": [20, 14, 0, 0]},
+        {
+          "key": "title",
+          "kind": "text",
+          "box": [44, 18, 88, 24],
+          "style": "title",
+          "text": "{copy_title}",
+          "fit": "wrap",
+          "line_height": 1.05
+        },
+        {
+          "key": "stamp",
+          "kind": "text",
+          "box": [62, 64, 60, 7],
+          "style": "stamp",
+          "text": "{created_date}",
+          "angle": -12,
+          "pivot": [30, 3.5],
+          "align": "center"
+        }
+      ],
+      "code": [
+        {
+          "key": "ring",
+          "kind": "path",
+          "box": [0, 0, 140, 140],
+          "stroke": "#1c5a3a",
+          "line_width": 0.8,
+          "path": {
+            "proportional": true,
+            "outlines": [
+              [
+                [70, 1],
+                [108.11, 1, 139, 31.89, 139, 70],
+                [139, 108.11, 108.11, 139, 70, 139],
+                [31.89, 139, 1, 108.11, 1, 70],
+                [1, 31.89, 31.89, 1, 70, 1]
+              ]
+            ]
+          }
+        },
+        {"key": "image", "kind": "image", "box": [26, 26, 88, 88]}
+      ]
+    },
+    "documents": {
+      "main": {
+        "first": {
+          "elements": [
+            {"key": "margin", "kind": "group", "ref": "margin", "box": [0, 0, 0, 0]},
+            {"key": "introduction", "kind": "group", "ref": "introduction", "box": [0, 0, 0, 0]},
+            {"key": "emblem", "kind": "group", "ref": "emblem", "box": [142, 14, 0, 0]},
+            {
+              "key": "explanation",
+              "kind": "text",
+              "box": [20, 82, 178, 20],
+              "style": "body",
+              "fit": "wrap",
+              "runs": [
+                {"text": "{copy_security_notice_label}. ", "style": "strong"},
+                {"text": "{copy_security_notice_body} "},
+                {"text": "{copy_header_guidance}.", "style": "strong"}
+              ]
+            },
+            {"key": "code", "kind": "group", "ref": "code", "box": [42, 120, 0, 0], "qr_slot": 0},
+            {
+              "key": "page",
+              "kind": "text",
+              "box": [150, 282, 48, 6],
+              "style": "heading",
+              "text": "{page_number} / {page_count}",
+              "align": "right"
+            }
+          ]
+        }
+      },
+      "shard": {
+        "first": {
+          "elements": [
+            {"key": "margin", "kind": "group", "ref": "margin", "box": [0, 0, 0, 0]},
+            {"key": "introduction", "kind": "group", "ref": "introduction", "box": [0, 0, 0, 0]},
+            {"key": "emblem", "kind": "group", "ref": "emblem", "box": [142, 14, 0, 0]},
+            {
+              "key": "quorum",
+              "kind": "text",
+              "box": [151, 34, 38, 16],
+              "style": "body",
+              "align": "center",
+              "runs": [
+                {"text": "{shard_threshold}", "style": "numeral"},
+                {"text": " of "},
+                {"text": "{shard_total}", "style": "numeral"}
+              ]
+            },
+            {
+              "key": "explanation",
+              "kind": "text",
+              "box": [20, 82, 90, 40],
+              "style": "body",
+              "fit": "wrap",
+              "runs": [
+                {"text": "{copy_subtitle}. ", "style": "strong"},
+                {"text": "{instruction_0} {instruction_1} {instruction_2}"}
+              ]
+            },
+            {"key": "code", "kind": "image", "box": [122, 80, 72, 72], "qr_slot": 0},
+            {
+              "key": "sheet",
+              "kind": "stack",
+              "box": [20, 160, 178, 120],
+              "stack": {
+                "direction": "layers",
+                "scale": "page",
+                "children": [
+                  {"key": "card-panel", "kind": "panel", "fill": "#eef4f0"},
+                  {
+                    "key": "card-side",
+                    "kind": "text",
+                    "box": [1.5, 20, 17, 5],
+                    "style": "heading",
+                    "text": "{shard_index} / {shard_total}",
+                    "angle": -90,
+                    "align": "right"
+                  },
+                  {
+                    "key": "lines",
+                    "kind": "stack",
+                    "stack": {
+                      "padding": [3, 10, 3, 10],
+                      "lines": {
+                        "style": "payload",
+                        "number_style": "payload",
+                        "title_style": "heading",
+                        "padding": [0.5113, 0, 0.5113, 0],
+                        "sizes": [
+                          {"font_size": 8, "title_size": 8},
+                          {"font_size": 6.5, "title_size": 6.5, "padding": [0.2404, 0, 0.2404, 0]}
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

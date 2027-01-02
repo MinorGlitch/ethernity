@@ -1,0 +1,83 @@
+"""New backup: the page counts, which take a while."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ethernity.app.desk.printing.page_plan import BackupCount, backup_count_key
+from ethernity.jobs.shared.issues import JobIssue
+from tests.support.desk import some_records
+from tests.support.screens import HeldBackupCount, open_new_backup
+
+
+async def test_measuring_then_counting_does_one_destination_check(tmp_path: Path) -> None:
+    records, counting = some_records(tmp_path), HeldBackupCount()
+    checks: list[Path] = []
+
+    async with open_new_backup(
+        records,
+        marked=[records / "notes.txt"],
+        save_in=records / "legal",
+        check_folder=checks.append,
+        count=counting,
+    ) as backup:
+        await backup.wait_to_see("6 PDFs, counting pages", "1 file, 700 B")
+        assert "…" in backup.line_with("Recovery guide")
+        assert not backup.sees("about")
+        counting.finish_all()
+        await backup.wait_to_see("6 PDFs, about 106 pages", "/ about 101")
+        assert checks == [records / "legal"]
+
+
+async def test_page_counts_go_at_once_when_the_files_change(tmp_path: Path) -> None:
+    records, counting = some_records(tmp_path), HeldBackupCount()
+    async with open_new_backup(records, marked=[records / "notes.txt"], count=counting) as backup:
+        await backup.desk.until(lambda: len(counting.states) == 1, "the first count")
+        counting.finish(0)
+        await backup.wait_to_see("about 106 pages")
+        await backup.press("m")
+        await backup.wait_to_see("More options")
+        await backup.press("escape")
+        await backup.wait_until_gone("More options")
+        await backup.wait_to_see("about 106 pages")
+        assert len(counting.states) == 1
+
+        await backup.mark("keys.kdbx")
+        assert not backup.sees("about 106")
+        assert not backup.sees("about 101")
+        counting.finish_all()
+
+
+async def test_a_late_answer_for_old_files_is_ignored(tmp_path: Path) -> None:
+    records, counting = some_records(tmp_path), HeldBackupCount()
+    async with open_new_backup(records, marked=[records / "notes.txt"], count=counting) as backup:
+        await backup.desk.until(lambda: len(counting.states) == 1, "the first count")
+        await backup.mark("keys.kdbx")
+        await backup.desk.until(lambda: len(counting.states) == 2, "the second count")
+        await backup.wait_for_counts_at_work(2)
+        assert counting.states[0].input_paths == [records / "notes.txt"]
+        assert counting.states[1].input_paths == backup.state.input_paths
+        assert counting.states[1].input_paths is not backup.state.input_paths
+        counting.finish(0)
+        await backup.wait_for_counts_at_work(1)
+        await backup.desk.settle()
+        assert backup.sees("counting pages")
+        assert not backup.sees("101")
+        assert not backup.sees("106")
+        counting.finish(1)
+        await backup.wait_to_see("about 107 pages")
+
+
+async def test_a_failed_count_says_why(tmp_path: Path) -> None:
+    def fail(state) -> BackupCount:
+        problem = JobIssue(
+            code="BACKUP_PAGES_NOT_COUNTED",
+            message="The pages of this backup can't be counted",
+            section="print",
+        )
+        return BackupCount(key=backup_count_key(state), problem=problem)
+
+    records = some_records(tmp_path)
+    async with open_new_backup(records, marked=[records / "notes.txt"], count=fail) as backup:
+        await backup.wait_to_see("× Pages can't be counted", "The pages of this backup can't be")
+        assert "…" not in backup.line_with("Recovery guide")

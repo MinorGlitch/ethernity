@@ -1,0 +1,389 @@
+"""Add files to an opened backup on the desk, or replace its shards.
+
+The pages are made up, and the run does without a core.
+"""
+
+from __future__ import annotations
+
+import errno
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import replace
+from pathlib import Path
+from threading import Event
+from typing import Any, Never
+from unittest import mock
+
+from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenBackupSnapshot
+from ethernity.app.desk.panels import add as add_panel, replace as replace_panel
+from ethernity.app.desk.panels.add_facts import (
+    UpdateCount,
+    UpdateFolderCheck,
+    check_update_folder,
+    update_documents,
+)
+from ethernity.app.desk.panels.replace_facts import (
+    CountedSheets,
+    NewSheets,
+    check_new_sheets_folder,
+)
+from ethernity.jobs.add_files import service as update_job
+from ethernity.jobs.add_files.models import PublishedExtensionResult
+from ethernity.jobs.add_files.request import AddFilesRequest
+from ethernity.jobs.replace import service as replacement
+from ethernity.jobs.replace.request import ReplacementRecoveryRequest
+from ethernity.jobs.shared.documents import DocumentKind
+from ethernity.jobs.shared.events import (
+    Destination,
+    DocumentDone,
+    PageDrawn,
+    Phase,
+    emit_finalizing,
+    report,
+    report_render_page,
+)
+from ethernity.jobs.shared.issues import JobIssue
+from ethernity.render.errors import RenderValidationError
+from tests.support.desk import Host, ScreenHost
+from tests.support.opened_backup import (
+    ID,
+    MadeUp,
+    TaskDesk,
+    fingerprint_of,
+    open_backup,
+    open_snapshot,
+)
+from tests.support.runs import FINGERPRINT, blank_pdf
+from tests.support.waiting import wait_for_the_test
+
+# The folder of the update, for a backup whose fingerprint starts with ID.
+UPDATE_FOLDER = f"backup-{ID}-update-03"
+_PAGES: Mapping[DocumentKind, int] = {"backup": 5, "guide": 2, "sheet": 1}
+
+Count = Callable[[AddFilesRequest, OpenBackupSnapshot, UpdateCount], UpdateCount]
+
+
+def backup_with_updates(updates: int = 2, **changes: Any) -> OpenBackupSnapshot:
+    """An opened backup whose fingerprint and number go together, as in a real one."""
+
+    snapshot = open_snapshot(updates, **changes)
+    original, *others = snapshot.versions
+    original = replace(original, fingerprint=ID + fingerprint_of(0)[len(ID) :])
+    return replace(snapshot, versions=(original, *others))
+
+
+def made_up_update_count(
+    state: AddFilesRequest, _snapshot: OpenBackupSnapshot, measured: UpdateCount
+) -> UpdateCount:
+    """What counting finds, made up at once: 5 pages, a guide of 2, and 1 for each sheet."""
+
+    plan = update_documents(state)
+    documents = tuple(replace(document, pages=_PAGES[document.kind]) for document in plan.documents)
+    return replace(measured, plan=replace(plan, documents=documents, exact=True))
+
+
+def _draw_sheets(count: int) -> None:
+    report(Phase.OUTPUT)
+    if count:
+        report(Phase.RENDER)
+    for number in range(1, count + 1):
+        report(PageDrawn("sheet", 1, 1))
+        report(DocumentDone("sheet", number, 3, number, 3))
+
+
+def update_saved_at_once(
+    state: AddFilesRequest, *, folder: Path | None = None
+) -> update_job.AddFilesExecutionResult:
+    """Supply the two counted PDFs of an update, before any work on optional shards."""
+    folder = folder or state.output_dir
+    assert folder is not None
+    report(Destination(folder))
+    report(Phase.RENDER)
+    report(PageDrawn("backup", 5, 5))
+    report(PageDrawn("guide", 2, 2))
+    report(Phase.VALIDATE)
+    report(Phase.PUBLISH)
+    emit_finalizing()
+    folder.mkdir()
+    update, guide = folder / "0-backup.pdf", folder / "1-guide.pdf"
+    blank_pdf(update, 5)
+    blank_pdf(guide, 2)
+    fingerprint = bytes.fromhex(FINGERPRINT)
+    return update_job.AddFilesExecutionResult(
+        PublishedExtensionResult(
+            index=3,
+            doc_id=fingerprint[:8],
+            doc_hash=fingerprint,
+            final_dir=folder,
+            qr_document_path=update,
+            recovery_document_path=guide,
+        )
+    )
+
+
+def saved_with_sheets(state: AddFilesRequest) -> update_job.AddFilesExecutionResult:
+    made = update_saved_at_once(state)
+    folder = made.executed.final_dir
+    sheets = (
+        folder.with_name(f"{folder.name}-recovery-sheets")
+        / f"replacement-recovery-{FINGERPRINT[:16]}"
+    )
+    paths = _three_sheets(sheets)
+    return replace(made, recovery_sheets=update_job.RecoverySheetCreationResult("created", paths))
+
+
+def saved_without_sheets(
+    state: AddFilesRequest, *, folder: Path | None = None, drawn: int = 0
+) -> update_job.AddFilesExecutionResult:
+    """The update survived. None of the drawn sheets did."""
+    made = update_saved_at_once(state, folder=folder)
+    _draw_sheets(drawn)
+    return replace(
+        made,
+        recovery_sheets=update_job.RecoverySheetCreationResult(status="failed", error="no ink"),
+    )
+
+
+def save_refused_at_the_end(state: AddFilesRequest | ReplacementRecoveryRequest) -> Never:
+    """A run that gets as far as saving, where the disk refuses the folder."""
+
+    report(Phase.PREPARE)
+    emit_finalizing()
+    raise PermissionError(errno.EACCES, "Permission denied", str(state.output_dir))
+
+
+def unreadable_codes(_state: AddFilesRequest) -> update_job.AddFilesExecutionResult:
+    """A run that can't read the codes of a page it has drawn."""
+
+    report(Phase.PREPARE)
+    report(Phase.RENDER)
+    report_render_page("main", 3, _PAGES["backup"])
+    raise RenderValidationError("Page 3: the code can't be read back")
+
+
+def files_to_add(folder: Path) -> Path:
+    """Two files and a folder with two more, 6.5 KB together."""
+
+    new = folder / "records"
+    (new / "photos").mkdir(parents=True)
+    (new / "photos" / "a.jpg").write_bytes(b"a" * 2_000)
+    (new / "photos" / "b.jpg").write_bytes(b"b" * 3_000)
+    (new / "insurance.pdf").write_bytes(b"i" * 1_000)
+    (new / "keys.txt").write_bytes(b"k" * 500)
+    return new
+
+
+@contextmanager
+def held_leaving_out() -> Iterator[Event]:
+    """Hold back the work of leaving files out, until the event is set."""
+
+    end, edit = Event(), add_panel.edit_update_files
+
+    def held(state: AddFilesRequest, paths: tuple[Path, ...], include: bool) -> JobIssue | None:
+        wait_for_the_test(end, "leaving out the files")
+        return edit(state, paths, include)
+
+    with mock.patch.object(add_panel, "edit_update_files", held):
+        try:
+            yield end
+        finally:
+            end.set()
+
+
+class AddDesk(TaskDesk):
+    """An opened backup with Add files in front."""
+
+    @property
+    def state(self) -> AddFilesRequest:
+        return self.host.tasks.add_files
+
+    async def add(self, *names: str) -> None:
+        """Mark files and folders in the picker, which opens beside those that were added last."""
+
+        await self.press("a" if self.state.new_files else "r")
+        await self.pick("Add to the backup", *names)
+
+    async def choose(self, question: str, name: str, *, several: bool = False) -> None:
+        """Type the name of a file into the picker that is on screen. One for several marks it."""
+
+        await self.desk.wait_for_picker(question)
+        await self.press("slash")
+        await self.type(name)
+        await self.press("enter")
+        if several:
+            await self.wait_to_see("1 marked")
+            await self.press("enter")
+        await self.wait_until_gone(question)
+
+    async def last_look(self) -> None:
+        await self.review_pages("Create update")
+
+    async def run(self, *words: str) -> None:
+        """Make the update, and wait for words of the ending."""
+
+        await self.last_look()
+        await self.press("enter")
+        await self.wait_for_ending(*words)
+
+
+@asynccontextmanager
+async def open_add(
+    folder: Path,
+    *found: OpenBackupSnapshot,
+    source: BackupSource | None = None,
+    count: Count = made_up_update_count,
+    check_folder: Callable[[Path], UpdateFolderCheck] = check_update_folder,
+    run: Callable[[AddFilesRequest], update_job.AddFilesExecutionResult] = update_saved_at_once,
+    added: Sequence[Path] = (),
+    animated: bool = True,
+    host: Host | None = None,
+    **options: Any,
+) -> AsyncIterator[AddDesk]:
+    """Add files to a made-up backup that lies in ``folder``.
+
+    ``added`` are files that are there from the start. ``run`` stands in for the core, which would
+    find no pages.
+    """
+
+    host = host or ScreenHost()
+    if not animated:
+        host.animation_level = "none"
+    with (
+        mock.patch.multiple(
+            add_panel,
+            count_update=lambda *args, kept: count(*args),
+            check_update_folder=check_folder,
+        ),
+        mock.patch.object(AddFilesRequest, "assess_source", lambda _state: None),
+        mock.patch.multiple(update_job, prepare_review=lambda _state: (), add_files=run),
+    ):
+        async with open_backup(
+            folder,
+            task="add_files",
+            view=AddDesk,
+            read=MadeUp(*found or (backup_with_updates(),)),
+            source=source or BackupSource("folder", (folder / "backup-8d44f129",)),
+            added=added,
+            host=host,
+            **options,
+        ) as desk:
+            yield desk
+
+
+NEW_SHARDS_FOLDER = "replacement-recovery-docs"
+
+
+def made_up_shard_count(_state: ReplacementRecoveryRequest, sheets: NewSheets) -> CountedSheets:
+    """What counting finds for the usual design, made up at once."""
+    return CountedSheets(sheets.plan(1))
+
+
+class HeldShardCount:
+    """A count that ends only when the test says so."""
+
+    def __init__(self) -> None:
+        self.end = Event()
+
+    def __call__(self, state: ReplacementRecoveryRequest, sheets: NewSheets) -> CountedSheets:
+        wait_for_the_test(self.end, "the count")
+        return made_up_shard_count(state, sheets)
+
+
+def _three_sheets(folder: Path) -> tuple[Path, ...]:
+    _draw_sheets(3)
+    report(Destination(folder))
+    emit_finalizing()
+    folder.mkdir(parents=True)
+    paths = tuple(folder / f"shard-{number}.pdf" for number in (1, 2, 3))
+    for path in paths:
+        blank_pdf(path, 1)
+    return paths
+
+
+def shards_saved_at_once(state: ReplacementRecoveryRequest) -> replacement.ReplacementResult:
+    assert state.output_dir is not None
+    fingerprint = bytes.fromhex(FINGERPRINT)
+    return replacement.ReplacementResult(
+        doc_id=fingerprint[:8],
+        doc_hash=fingerprint,
+        output_dir=state.output_dir,
+        shard_paths=_three_sheets(state.output_dir),
+        signing_key_shard_paths=(),
+        signing_key_source="embedded signing seed",
+    )
+
+
+class ReplaceDesk(TaskDesk):
+    """An opened backup with Replace sheets in front."""
+
+    @property
+    def state(self) -> ReplacementRecoveryRequest:
+        return self.host.tasks.replace_recovery_docs
+
+    async def last_look(self) -> None:
+        """Go on to the last look, and wait until the run can be started or refused."""
+        await self.review_pages("Go back")
+
+
+@asynccontextmanager
+async def open_replace(
+    folder: Path,
+    *found: OpenBackupSnapshot,
+    source: BackupSource | None = None,
+    answered: bool = True,
+    check_folder: Callable[[Path], Any] = check_new_sheets_folder,
+    count: Callable[[ReplacementRecoveryRequest, NewSheets], CountedSheets] = made_up_shard_count,
+    run: Callable[
+        [ReplacementRecoveryRequest], replacement.ReplacementResult
+    ] = shards_saved_at_once,
+    **options: Any,
+) -> AsyncIterator[ReplaceDesk]:
+    """Replace the sheets of a made-up backup that lies in ``folder``.
+
+    ``answered`` says that no newer update was printed, which is asked first. ``run`` stands in for
+    the core, which would find no pages.
+    """
+
+    with (
+        mock.patch.multiple(
+            replace_panel, count_new_sheets=count, check_new_sheets_folder=check_folder
+        ),
+        mock.patch.multiple(
+            ReplacementRecoveryRequest, assess_source=lambda _state: None, issues=lambda _state: ()
+        ),
+        mock.patch.object(replacement, "replace_recovery_docs", run),
+    ):
+        async with open_backup(
+            folder,
+            task="replace_recovery_docs",
+            view=ReplaceDesk,
+            read=MadeUp(*found or (open_snapshot(),)),
+            source=source or BackupSource("folder", (folder / "backup-8d44f129",)),
+            **options,
+        ) as desk:
+            if answered:
+                await desk.say_newest()
+            yield desk
+
+
+__all__ = [
+    "AddDesk",
+    "FINGERPRINT",
+    "HeldShardCount",
+    "NEW_SHARDS_FOLDER",
+    "ReplaceDesk",
+    "UPDATE_FOLDER",
+    "backup_with_updates",
+    "files_to_add",
+    "held_leaving_out",
+    "made_up_shard_count",
+    "made_up_update_count",
+    "open_add",
+    "open_replace",
+    "save_refused_at_the_end",
+    "saved_with_sheets",
+    "saved_without_sheets",
+    "shards_saved_at_once",
+    "unreadable_codes",
+    "update_saved_at_once",
+]

@@ -46,6 +46,7 @@ def build_recovery_kit_index_inventory_rows(
     *,
     shard_payloads: list[ShardPayload],
     signing_key_shard_payloads: list[ShardPayload],
+    recovery_document_has_passphrase: bool,
     component_id_prefix: str = "",
 ) -> list[dict[str, str]]:
     """Build inventory rows for the optional recovery kit index document."""
@@ -53,12 +54,16 @@ def build_recovery_kit_index_inventory_rows(
     rows = [
         {
             "component_id": f"{component_id_prefix}QR-DOC-01",
-            "detail": "Encrypted payload and auth QR frames",
+            "detail": "Encrypted files as QR codes",
             "status": "Generated",
         },
         {
             "component_id": f"{component_id_prefix}RECOVERY-DOC-01",
-            "detail": "Recovery keys and full fallback text",
+            "detail": (
+                "Encrypted files as text, and the passphrase"
+                if recovery_document_has_passphrase
+                else "Encrypted files as text"
+            ),
             "status": "Generated",
         },
     ]

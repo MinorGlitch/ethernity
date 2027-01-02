@@ -89,13 +89,46 @@ jobs:
           PACKAGE_MODE: onedir
         run: uv run --no-default-groups --extra build python -m scripts.package_pyinstaller
 
-      - name: Verify installer lifecycle using the built archive
-        if: matrix.target_os != 'macos'
+      - name: Verify the install script using the built archive
+        if: matrix.target_os != 'windows'
         env:
           RELEASE_TAG: ${{ inputs.tag }}
           TARGET_OS: ${{ matrix.target_os }}
           TARGET_ARCH: ${{ matrix.target_arch }}
         run: uv run --no-default-groups --extra build python -m tooling.release.install_smoke
+
+      - name: Install pinned nFPM
+        if: matrix.target_os == 'linux'
+        env:
+          TARGET_ARCH: ${{ matrix.target_arch }}
+        run: |
+          case "$TARGET_ARCH" in
+            x64) name=x86_64; checksum=494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15 ;;
+            arm64) name=arm64; checksum=c8fbda66464c76d0dff238ac6edbca5d818c14b333a10611f7dd9a492b7cefde ;;
+          esac
+          archive="$RUNNER_TEMP/nfpm.tar.gz"
+          curl --fail --location --silent --show-error --output "$archive" \
+            "https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_$name.tar.gz"
+          echo "$checksum  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" nfpm
+
+      - name: Build .deb and .rpm from the same PyInstaller output
+        if: matrix.target_os == 'linux'
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          TARGET_ARCH: ${{ matrix.target_arch }}
+        run: |
+          uv run --no-default-groups --extra build python -m tooling.release.linux_packages \
+            --tag "$RELEASE_TAG" --arch "$TARGET_ARCH" --nfpm "$RUNNER_TEMP/nfpm"
+
+      - name: Verify .deb and .rpm install, upgrade, restore and removal
+        if: matrix.target_os == 'linux'
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          TARGET_ARCH: ${{ matrix.target_arch }}
+        run: |
+          uv run --no-default-groups --extra build python -m tooling.release.linux_install_smoke \
+            --tag "$RELEASE_TAG" --arch "$TARGET_ARCH" --nfpm "$RUNNER_TEMP/nfpm"
 
       - name: Install pinned Inno Setup compiler
         if: matrix.target_os == 'windows'
@@ -151,9 +184,18 @@ jobs:
           if-no-files-found: error
           path: |
             ethernity-${{ inputs.tag }}-${{ matrix.target_os }}-${{ matrix.target_arch }}.${{ matrix.archive_ext }}
-            ethernity-${{ inputs.tag }}-${{ matrix.target_os }}-${{ matrix.target_arch }}.sbom.cdx.json
+            ethernity-${{ inputs.tag }}-${{ matrix.target_os }}-${{ matrix.target_arch }}.deb
+            ethernity-${{ inputs.tag }}-${{ matrix.target_os }}-${{ matrix.target_arch }}.rpm
             ethernity-${{ inputs.tag }}-${{ matrix.target_os }}-${{ matrix.target_arch }}-setup.exe
             ethernity-${{ inputs.tag }}-${{ matrix.target_os }}-${{ matrix.target_arch }}.dmg
+
+      - name: Upload archive SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-sboms-${{ matrix.target_os }}-${{ matrix.target_arch }}
+          retention-days: 30
+          if-no-files-found: error
+          path: ethernity-${{ inputs.tag }}-${{ matrix.target_os }}-${{ matrix.target_arch }}.sbom.cdx.json
 
   winget:
     needs: build

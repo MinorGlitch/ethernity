@@ -1,0 +1,39 @@
+/* The text of a recovery guide. The field begins one cell before the words around it. */
+
+PasteDialog {
+    .box {
+        width: 100;
+        padding: 1 2;
+    }
+    .ask,
+    .reason {
+        width: 100%;
+        margin: 0 1;
+    }
+    .reason {
+        margin: 0 1 1 1;
+        color: $muted;
+    }
+    GuideText {
+        height: 18;
+        padding: 1 2;
+        background: $raised;
+        border: none;
+
+        &:focus {
+            border: none;
+        }
+        & > .text-area--cursor-line {
+            background: transparent;
+        }
+    }
+    RefusalLine {
+        width: 100%;
+        height: 1;
+        margin: 1 1 0 1;
+        color: $warning;
+    }
+    Footer {
+        margin: 1 1 0 1;
+    }
+}

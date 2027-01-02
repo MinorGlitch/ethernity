@@ -1,10 +1,9 @@
 {
   "components": {
     "kit-guide-wide-text": [
-      {"key": "insert-stamp", "kind": "text", "box": [147, 18, 39, 5.4], "text": "INSTRUCTION INSERT", "style": "kit-original-kit-stamp", "align": "center", "fit": "shrink"},
       {"key": "insert-title", "kind": "text", "box": [22, 23, 141, 8], "text": "HOW TO REBUILD THE RECOVERY KIT", "style": "kit-original-kit-title", "fit": "shrink", "min_size": 11},
       {"key": "insert-subtitle", "kind": "text", "box": [22, 34, 145, 4.5], "text": "{copy_guide_intro}", "style": "kit-original-kit-subtitle", "fit": "shrink", "min_size": 7},
-      {"key": "section-label-1", "kind": "text", "box": [23.4, 52.15, 91.2, 3.8], "text": "SCAN + ASSEMBLE", "style": "kit-original-kit-section-label", "fit": "shrink"},
+      {"key": "section-label-1", "kind": "text", "box": [23.4, 52.15, 91.2, 3.8], "text": "SCAN AND SAVE", "style": "kit-original-kit-section-label", "fit": "shrink"},
       {"key": "step-text-1-0", "kind": "text", "box": [30, 62.7, 86, 13], "text": "{copy_guide_scan_steps_0}", "style": "kit-original-kit-step-body", "fit": "wrap", "line_height": 1.24},
       {"key": "step-text-1-1", "kind": "text", "box": [30, 71.7, 86, 13], "text": "{copy_guide_scan_steps_1}", "style": "kit-original-kit-step-body", "fit": "wrap", "line_height": 1.24},
       {"key": "step-text-1-2", "kind": "text", "box": [30, 81.2438, 86, 13], "text": "{copy_guide_scan_steps_2}", "style": "kit-original-kit-step-body", "fit": "wrap", "line_height": 1.24},
@@ -30,7 +29,7 @@
       {"key": "check-text-1", "kind": "text", "box": [133, 182.9, 46, 10], "text": "{copy_guide_checklist_2}", "style": "kit-original-checklist-body", "fit": "wrap", "line_height": 1.18},
       {"key": "check-text-2", "kind": "text", "box": [133, 192.9, 46, 10], "text": "{copy_guide_checklist_4}", "style": "kit-original-checklist-body", "fit": "wrap", "line_height": 1.18},
       {"key": "check-text-3", "kind": "text", "box": [133, 202.9, 46, 10], "text": "{copy_guide_checklist_5}", "style": "kit-original-checklist-body", "fit": "wrap", "line_height": 1.18},
-      {"key": "insert-footer-kind", "kind": "text", "box": [22, 271.2, 69.72, 4.2], "text": "RECOVERY KIT: OFFLINE HTML BUNDLE", "style": "kit-original-kit-footer-kind", "fit": "shrink"},
+      {"key": "insert-footer-kind", "kind": "text", "box": [22, 271.2, 69.72, 4.2], "text": "RECOVERY KIT INSTRUCTIONS", "style": "kit-original-kit-footer-kind", "fit": "shrink"},
       {"key": "insert-footer-page", "kind": "text", "box": [91.72, 271.2, 28, 4.2], "text": "Page {page_number} / {page_count}", "style": "kit-original-kit-footer-page", "align": "center", "fit": "shrink"}
     ]
   }

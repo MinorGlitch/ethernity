@@ -8,6 +8,10 @@ from ethernity.render.direct_pdf.surface import PdfSurface
 from ethernity.render.direct_pdf.types import TextStyle
 
 
+class NoGroupFits(ValueError):
+    """The width is too small for one group of the widest characters."""
+
+
 def measured_grouped_line_length(
     surface: PdfSurface,
     *,
@@ -37,7 +41,7 @@ def measured_grouped_line_length(
         return " ".join(widest_character * group_size for _ in range(group_count))
 
     if _measured_width(surface, candidate(1), style=style) > usable_width_mm:
-        raise ValueError("grouped line cannot fit one encoded group")
+        raise NoGroupFits("grouped line cannot fit one encoded group")
 
     lower_group_count = 1
     upper_group_count = 2
@@ -72,7 +76,7 @@ def _validate_grouped_measurement(
     if not math.isfinite(safety_mm) or safety_mm < 0:
         raise ValueError("safety_mm must be finite and non-negative")
     if safety_mm >= max_width_mm:
-        raise ValueError("safety_mm must leave a positive usable width")
+        raise NoGroupFits("safety_mm must leave a positive usable width")
 
 
 def _measured_width(surface: PdfSurface, text: str, *, style: TextStyle) -> float:
@@ -82,4 +86,4 @@ def _measured_width(surface: PdfSurface, text: str, *, style: TextStyle) -> floa
     return width_mm
 
 
-__all__ = ["measured_grouped_line_length"]
+__all__ = ["NoGroupFits", "measured_grouped_line_length"]

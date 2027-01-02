@@ -92,6 +92,8 @@ def _component_payload(component: ComponentLayout) -> dict[str, object]:
         value = getattr(component, field_name)
         if value is not None:
             payload[field_name] = value
+    if component.ink_regions is not None:
+        payload["ink_regions"] = [_rect_payload(region) for region in component.ink_regions]
     return payload
 
 

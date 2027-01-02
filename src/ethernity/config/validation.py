@@ -41,6 +41,8 @@ class _ValueRule:
     choices: tuple[str, ...] = ()
     optional: bool = False
     maximum: int | None = None
+    # What an empty string stands for.
+    empty: str | None = None
 
 
 # Only editable values belong here. TOML defaults and additional QR drawing parameters
@@ -80,8 +82,10 @@ _VALUE_RULES = {
     },
     **{
         f"ui.{name}": _ValueRule("bool")
-        for name in ("quiet", "no_color", "no_animations", "show_internals")
+        for name in ("quiet", "no_color", "no_animations", "show_internals", "see_through")
     },
+    "ui.theme": _ValueRule("string", empty="ethernity"),
+    "updates.check": _ValueRule("bool"),
     "debug.max_bytes": _ValueRule("int", optional=True),
 }
 
@@ -150,7 +154,7 @@ def normalize_value(field: str, value: object) -> object:
         except ValueError as exc:
             raise ConfigValueError(field, "choice", str(exc)) from exc
         return normalized.lower()
-    return normalized or None
+    return normalized or rule.empty
 
 
 def _normalize_integer(value: object, *, field: str, rule: _ValueRule) -> int | None:
@@ -182,7 +186,7 @@ def backup_default_issues(values: Mapping[str, object]) -> tuple[ConfigIssue, ..
         if (threshold is None) != (count is None):
             issues.append(
                 ConfigIssue(
-                    field, "paired_count", "and the created sheet count must be set together", True
+                    field, "paired_count", "and the created shard count must be set together", True
                 )
             )
         elif (
@@ -192,7 +196,7 @@ def backup_default_issues(values: Mapping[str, object]) -> tuple[ConfigIssue, ..
                 ConfigIssue(
                     f"defaults.backup.{prefix}shard_count",
                     "count_below_threshold",
-                    "must be at least the required sheet count",
+                    "must be at least the required shard count",
                     True,
                 )
             )
@@ -204,7 +208,7 @@ def backup_default_issues(values: Mapping[str, object]) -> tuple[ConfigIssue, ..
             ConfigIssue(
                 "defaults.backup.signing_key_mode",
                 "signing_key_dependency",
-                "requires passphrase recovery sheets",
+                "requires passphrase shards",
                 True,
             )
         )
@@ -215,7 +219,7 @@ def backup_default_issues(values: Mapping[str, object]) -> tuple[ConfigIssue, ..
             ConfigIssue(
                 "defaults.backup.signing_key_mode",
                 "signing_key_dependency",
-                "must be sharded when signing-key sheet counts are set",
+                "must be sharded when signing-key shard counts are set",
                 True,
             )
         )

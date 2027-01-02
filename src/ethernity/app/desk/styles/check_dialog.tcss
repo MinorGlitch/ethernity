@@ -1,0 +1,139 @@
+/* The test of what was saved. It lies on the panels of the run screen, in the same places.
+   ``run.tcss`` has what they share. */
+
+CheckDialog {
+    align: left top;
+
+    /* The first lines of the run screen stay in view. */
+    .panels {
+        margin: 3 1 1 1;
+    }
+    .left {
+        padding: 1 2;
+    }
+    ScanPicture,
+    KeyTestPicture {
+        width: 1fr;
+        height: 1fr;
+        padding: 0;
+    }
+    KeyTestPicture {
+        display: none;
+    }
+    &.-pdfs {
+        ScanPicture {
+            display: none;
+        }
+        KeyTestPicture {
+            display: block;
+        }
+    }
+    .words {
+        height: 1fr;
+        margin: 0 0 1 0;
+        scrollbar-gutter: stable;
+    }
+    CheckWords {
+        height: auto;
+    }
+    .ask,
+    .reason {
+        width: 100%;
+    }
+    .ask {
+        text-style: bold;
+    }
+    .reason {
+        color: $muted;
+    }
+    &.-passed {
+        .panel {
+            border-left: wide $success;
+        }
+        .ask {
+            color: $success;
+        }
+    }
+    &.-failed {
+        .panel {
+            border-left: wide $error;
+        }
+        .ask {
+            color: $error;
+        }
+    }
+    Footer {
+        dock: bottom;
+        margin: 0;
+        padding: 0 0 0 1;
+    }
+
+    TestList {
+        dock: bottom;
+        height: auto;
+        padding: 0 1 0 0;
+        background: transparent;
+    }
+    TestItem,
+    TestItem.-highlight,
+    TestItem.-hovered {
+        height: auto;
+        padding: 0 1;
+        color: $foreground;
+        background: transparent;
+
+        .name {
+            text-style: bold;
+        }
+        .about {
+            color: $muted;
+        }
+    }
+    TestItem:first-child {
+        margin: 0 0 1 0;
+    }
+    TestItem.-hovered {
+        background: $raised-quiet;
+    }
+    TestList:focus > TestItem.-highlight {
+        background: $raised;
+    }
+
+    /* There is nothing to choose while a test runs, or while it waits for the passphrase. */
+    &.-testing TestList,
+    &.-stopping TestList,
+    &.-locked TestList {
+        display: none;
+    }
+
+    PageLines {
+        height: auto;
+        margin: 1 0 0 0;
+        display: none;
+
+        &.-some {
+            display: block;
+        }
+        Horizontal,
+        Vertical {
+            height: auto;
+        }
+        .sign {
+            width: 2;
+            text-style: bold;
+        }
+        .-good .sign {
+            color: $success;
+        }
+        .-bad .sign {
+            color: $error;
+        }
+        .name,
+        .about {
+            width: 100%;
+        }
+        .about {
+            color: $muted;
+        }
+    }
+}

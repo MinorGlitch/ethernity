@@ -17,12 +17,11 @@
 
 import { decodePayloadString, decodeZBase32, filterZBase32Lines } from "../lib/encoding.js";
 import {
-  FRAME_TYPE_KEY,
   MAX_FALLBACK_LINES,
   MAX_FALLBACK_NORMALIZED_CHARS,
   MAX_RECOVERY_TEXT_BYTES,
 } from "./constants.js";
-import { addFrame, addShardFrame } from "./frames_apply.js";
+import { addFrame } from "./frames_apply.js";
 import { decodeFrame } from "./frames_protocol.js";
 import { bumpError } from "./state/initial.js";
 
@@ -62,50 +61,25 @@ function normalizeMarkerLine(line) {
     .toLowerCase();
 }
 
-function detectMarker(line, markers) {
-  const normalized = normalizeMarkerLine(line);
-  return markers.find((marker) => normalized === marker) ?? null;
+// Printed heading above recovery text, and the kind of text that follows it.
+const SECTIONS = new Map([
+  ["main frame", "main"],
+  ["auth frame", "auth"],
+  ["key frame", "shard"],
+  ["shard frame", "shard"],
+  ["shard payload", "shard"],
+]);
+
+export function detectSection(line) {
+  return SECTIONS.get(normalizeMarkerLine(line)) ?? null;
 }
 
-function hasMarker(lines, markers) {
-  return lines.some((line) => detectMarker(line, markers));
-}
-
-function decodeFrameLines(lines, shardOnly) {
-  const frames = [];
-  for (const line of lines) {
-    const bytes = decodePayloadString(line);
-    if (!bytes) return null;
-    try {
-      const frame = decodeFrame(bytes);
-      if (shardOnly && frame.frameType !== FRAME_TYPE_KEY) return null;
-      frames.push(frame);
-    } catch {
-      return null;
-    }
-  }
-  return frames;
-}
-
-function allLinesLookLikeFallback(lines) {
-  if (!lines.length) return false;
+function decodePayloadLines(lines) {
   try {
-    const filtered = filterZBase32Lines(lines.join("\n"));
-    return filtered.length === lines.length;
+    return lines.map((line) => decodeFrame(decodePayloadString(line)));
   } catch {
-    return false;
+    return null;
   }
-}
-
-function normalizedZbaseChars(lines) {
-  let count = 0;
-  for (const line of lines) {
-    for (const ch of line) {
-      if (ch === "-" || /\s/.test(ch)) continue;
-      count += 1;
-    }
-  }
-  return count;
 }
 
 function enforceFallbackLimits(lines, label) {
@@ -114,7 +88,7 @@ function enforceFallbackLimits(lines, label) {
       `${label} fallback exceeds MAX_FALLBACK_LINES (${MAX_FALLBACK_LINES}): ${lines.length} lines`,
     );
   }
-  const normalizedChars = normalizedZbaseChars(lines);
+  const normalizedChars = lines.join("").replace(/[\s-]/g, "").length;
   if (normalizedChars > MAX_FALLBACK_NORMALIZED_CHARS) {
     throw new Error(
       `${label} fallback exceeds MAX_FALLBACK_NORMALIZED_CHARS (${MAX_FALLBACK_NORMALIZED_CHARS}): ${normalizedChars} chars`,
@@ -122,175 +96,103 @@ function enforceFallbackLimits(lines, label) {
   }
 }
 
-function parseFallbackText(state, text) {
-  const lines = text.split(/\r?\n/);
-  const sections = { main: [], auth: [], any: [] };
-  let current = null;
-  let sawMarker = false;
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (!line) continue;
-    const marker = detectMarker(line, ["main frame", "auth frame"]);
-    if (marker === "main frame") {
-      sawMarker = true;
-      current = "main";
-      continue;
-    }
-    if (marker === "auth frame") {
-      sawMarker = true;
-      current = "auth";
-      continue;
-    }
-    if (current) {
-      sections[current].push(line);
-    } else {
-      sections.any.push(line);
-    }
+function looksLikeFallback(lines) {
+  try {
+    // Labels and icons copied onto their own lines leave nothing after filtering.
+    return filterZBase32Lines(lines.join("\n")).length > 0;
+  } catch {
+    return false;
   }
-  if (sawMarker && sections.any.length) {
-    throw new Error("unexpected content before the first marked fallback section");
+}
+
+function decodeFallbackLines(lines, label) {
+  const filtered = filterZBase32Lines(lines.join("\n"));
+  if (!filtered.length) throw new Error("no fallback lines found");
+  enforceFallbackLimits(filtered, label);
+  return decodeFrame(decodeZBase32(filtered.join("")));
+}
+
+function splitSections(lines) {
+  const sections = [];
+  for (const line of lines) {
+    const kind = detectSection(line);
+    if (kind) sections.push({ kind, lines: [] });
+    else if (sections.length) sections.at(-1).lines.push(line);
+    else throw new Error("unexpected content before the first marked fallback section");
   }
-  const target = sections.main.length ? sections.main : sections.any;
-  let added = 0;
-  if (target.length) {
-    const filtered = filterZBase32Lines(target.join("\n"));
-    if (!filtered.length) {
-      throw new Error("no fallback lines found");
-    }
-    enforceFallbackLimits(filtered, "main");
-    const bytes = decodeZBase32(filtered.join(""));
-    const frame = decodeFrame(bytes);
-    added = addFrame(state, frame) ? 1 : 0;
-  } else if (!sections.auth.length) {
-    throw new Error("no fallback lines found");
-  }
-  if (sections.auth.length) {
+  return sections;
+}
+
+// Each heading normally starts one frame. A frame can also continue under a repeated heading,
+// so text that is not a whole frame yet is joined with the next section of the same kind.
+function decodeSections(state, lines) {
+  const frames = [];
+  const unread = new Map();
+  for (const { kind, lines: added } of splitSections(lines)) {
+    if (!added.length) continue;
+    const text = [...(unread.get(kind)?.text ?? []), ...added];
     try {
-      const authLines = filterZBase32Lines(sections.auth.join("\n"));
-      if (authLines.length) {
-        enforceFallbackLimits(authLines, "auth");
-        const authBytes = decodeZBase32(authLines.join(""));
-        const authFrame = decodeFrame(authBytes);
-        if (addFrame(state, authFrame)) {
-          added += 1;
-        }
-      }
-    } catch {
-      state.authParseErrors += 1;
+      frames.push(decodeFallbackLines(text, kind));
+      unread.delete(kind);
+    } catch (error) {
+      unread.set(kind, { text, error });
     }
   }
-  return added;
+  if (!frames.length && !unread.size) throw new Error("no fallback lines found");
+  for (const [kind, { error }] of unread) if (kind !== "auth") throw error;
+  // Recovery can continue without AUTH, but its status must say that AUTH was not read.
+  if (unread.size) state.authParseErrors += 1;
+  return frames;
 }
 
-const SHARD_FALLBACK_MARKERS = ["key frame", "shard frame", "shard payload"];
-
-function parseShardFallbackText(state, text) {
-  const payloadLines = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line) continue;
-    if (detectMarker(line, SHARD_FALLBACK_MARKERS)) {
-      continue;
-    }
-    payloadLines.push(line);
+function decodePages(state, lines) {
+  if (lines.some(detectSection)) return decodeSections(state, lines);
+  const frames = decodePayloadLines(lines);
+  if (frames) return frames;
+  if (!looksLikeFallback(lines)) {
+    throw new Error("input is neither valid QR payloads nor valid fallback text");
   }
-  const filtered = filterZBase32Lines(payloadLines.join("\n"));
-  if (!filtered.length) {
-    throw new Error("no shard fallback lines found");
-  }
-  enforceFallbackLimits(filtered, "shard");
-  const bytes = decodeZBase32(filtered.join(""));
-  const frame = decodeFrame(bytes);
-  return addShardFrame(state, frame) ? 1 : 0;
+  return [decodeFallbackLines(lines, "main")];
 }
 
-function enforceRecoveryTextLimit(text) {
+function addDecodedFrame(state, frame) {
+  try {
+    return addFrame(state, frame) ? 1 : 0;
+  } catch {
+    bumpError(state, "errors");
+    return 0;
+  }
+}
+
+// One paste can hold backup pages and recovery sheets in any order. Everything is decoded
+// before anything is added, so text that cannot be read leaves the collected pages unchanged.
+export function parsePages(state, text) {
   const textBytes = new TextEncoder().encode(text).length;
   if (textBytes > MAX_RECOVERY_TEXT_BYTES) {
     throw new Error(
       `recovery text exceeds MAX_RECOVERY_TEXT_BYTES (${MAX_RECOVERY_TEXT_BYTES}): ${textBytes} bytes`,
     );
   }
-}
-
-const BACKUP_INPUT = {
-  add: addFrame,
-  fallback: parseFallbackText,
-  markers: ["main frame", "auth frame"],
-  errorKey: "errors",
-  label: "QR",
-  shardOnly: false,
-};
-const SHARD_INPUT = {
-  add: addShardFrame,
-  fallback: parseShardFallbackText,
-  markers: SHARD_FALLBACK_MARKERS,
-  errorKey: "shardErrors",
-  label: "shard",
-  shardOnly: true,
-};
-
-function parseAuto(state, text, input) {
-  enforceRecoveryTextLimit(text);
   const lines = nonEmptyLines(text);
   if (!lines.length) throw new Error("no input lines found");
-  if (hasMarker(lines, input.markers)) return input.fallback(state, text);
-  const frames = decodeFrameLines(lines, input.shardOnly);
-  if (frames !== null) {
-    let added = 0;
-    for (const frame of frames) {
-      try {
-        if (input.add(state, frame)) added += 1;
-      } catch {
-        bumpError(state, input.errorKey);
-      }
-    }
-    return added;
-  }
-  if (allLinesLookLikeFallback(lines)) return input.fallback(state, text);
-  throw new Error(`input is neither valid ${input.label} payloads nor valid fallback text`);
+  let added = 0;
+  for (const frame of decodePages(state, lines)) added += addDecodedFrame(state, frame);
+  return added;
 }
 
-function parseScanned(state, scanned, input) {
-  const text = getScannedText(scanned).trim();
+export function parseScannedPage(state, scanned) {
   const bytes = getScannedBytes(scanned);
   if (bytes?.length) {
     try {
-      const frame = decodeFrame(bytes);
-      if (input.shardOnly && frame.frameType !== FRAME_TYPE_KEY) {
-        bumpError(state, input.errorKey);
-        return 0;
-      }
-      return input.add(state, frame) ? 1 : 0;
+      return addDecodedFrame(state, decodeFrame(bytes));
     } catch {
       // Some scanners return the ASCII bytes of a text-encoded QR.
     }
   }
-  if (text) {
-    try {
-      return parseAuto(state, text, input);
-    } catch {
-      // Count one invalid scan regardless of which representation failed.
-    }
+  try {
+    return parsePages(state, getScannedText(scanned));
+  } catch {
+    bumpError(state, "errors");
+    return 0;
   }
-  bumpError(state, input.errorKey);
-  return 0;
 }
-
-export function parseAutoPayload(state, text) {
-  return parseAuto(state, text, BACKUP_INPUT);
-}
-
-export function parseAutoShard(state, text) {
-  return parseAuto(state, text, SHARD_INPUT);
-}
-
-export function parseScannedPayload(state, scanned) {
-  return parseScanned(state, scanned, BACKUP_INPUT);
-}
-
-export function parseScannedShard(state, scanned) {
-  return parseScanned(state, scanned, SHARD_INPUT);
-}
-
-export { detectMarker };

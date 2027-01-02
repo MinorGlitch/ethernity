@@ -24,13 +24,11 @@ Push-Location kit
 try {
     npm ci
     if ($LASTEXITCODE -ne 0) { throw "Kit dependency installation failed" }
-    $env:ETHERNITY_KIT_COMPRESSION = "gzip"
     $env:ETHERNITY_KIT_VARIANTS = "both"
     node build_kit.mjs
     if ($LASTEXITCODE -ne 0) { throw "Recovery-kit generation failed" }
 }
 finally {
-    Remove-Item Env:ETHERNITY_KIT_COMPRESSION -ErrorAction SilentlyContinue
     Remove-Item Env:ETHERNITY_KIT_VARIANTS -ErrorAction SilentlyContinue
     Pop-Location
 }

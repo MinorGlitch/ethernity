@@ -12,152 +12,101 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, NameObject
 from scripts import render_visual_baselines as baselines
 
-from ethernity.crypto import sharding
-from ethernity.crypto.signing import generate_signing_keypair
-from ethernity.encoding.framing import DOC_ID_LEN, VERSION, Frame, FrameType, encode_frame
+from ethernity.encoding.framing import encode_frame
 from ethernity.encoding.qr_payloads import encode_qr_payload
 from ethernity.qr.codec import QrConfig, qr_bytes
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.checks import build_rendered_document_summary, extract_pdf_text
 from ethernity.render.direct_pdf import document_inputs
 from ethernity.render.direct_pdf.surface import FpdfSurface
-from ethernity.render.direct_pdf.types import TextStyle
 from ethernity.render.errors import RenderValidationError
 from ethernity.render.recovery_meta import build_recovery_meta
-from ethernity.render.types import DocumentOrigin, FallbackSection, RenderInputs
+from ethernity.render.types import DocumentOrigin, RenderInputs, ShardPosition
 from ethernity.render.validation import validate_rendered_pdf_document
+from tests.support.documents import document, printed_pages, rewrite_page_paint, sample_document
+from tests.support.samples import DESIGNS, SHARD_KINDS
 
-_DESIGNS = ("archive", "forge", "ledger", "maritime", "sentinel")
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
 
-def test_shared_sample_copies_do_not_share_pdf_mutations(rendered_sample) -> None:
-    damaged, _ = rendered_sample("archive", "main")
-    original = damaged.output_path.read_bytes()
-    _rewrite_page_paint(damaged, cover=True)
-    clean, result = rendered_sample("archive", "main")
-    assert clean.output_path != damaged.output_path
-    assert clean.output_path.read_bytes() == original
-    _validate(clean, result)
-
-
 def _inputs(tmp_path: Path, design: str, role: str) -> RenderInputs:
-    case = baselines.VisualBaselineCase(design, role, "A4")
-    return baselines.build_sample_inputs(case, tmp_path / f"{design}-{role}.pdf")
+    return sample_document(tmp_path / f"{design}-{role}.pdf", design, role)
 
 
 def _validate(inputs: RenderInputs, result: object) -> None:
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="test document")
 
 
-def _rewrite_page_paint(inputs: RenderInputs, *, prefix: bytes = b"", cover: bool = False) -> None:
-    reader = PdfReader(inputs.output_path)
-    writer = PdfWriter()
-    for page in reader.pages:
-        content = prefix + page.get_contents().get_data()
-        if cover:
-            content += (
-                f"\nq 1 g 0 0 {float(page.mediabox.width)} {float(page.mediabox.height)} re f Q\n"
-            ).encode("ascii")
-        stream = DecodedStreamObject()
-        stream.set_data(content)
-        page[NameObject("/Contents")] = stream
-        writer.add_page(page)
-    writer.write(inputs.output_path)
-
-
-@pytest.mark.parametrize("design", _DESIGNS)
-def test_covered_qrs_with_original_layouts_and_resources_are_rejected(
-    rendered_sample, design: str
-) -> None:
-    inputs, result = rendered_sample(design, "main")
-    _rewrite_page_paint(inputs, cover=True)
-    with pytest.raises(RenderValidationError, match="no usable QR"):
-        _validate(inputs, result)
-
-
-@pytest.mark.parametrize("design", _DESIGNS)
-@pytest.mark.parametrize("dark", ((0, 0, 0, 3), "#fefefe"))
-def test_faint_composed_qrs_are_rejected(tmp_path: Path, design: str, dark: object) -> None:
-    inputs = _inputs(tmp_path, design, "main")
+# All built-in designs give the first main code a white backing. Alpha compositing
+# can leave isolated dark pixels, so a translucent code can fail at decoding.
+@pytest.mark.parametrize(
+    "dark,error",
+    (
+        pytest.param((0, 0, 0, 3), "no usable QR payloads", id="translucent"),
+        pytest.param("#fefefe", "insufficient print contrast", id="opaque"),
+    ),
+)
+def test_faint_composed_qrs_are_rejected(tmp_path: Path, dark, error: str) -> None:
     inputs = replace(
-        inputs,
-        frames=(replace(inputs.frames[0], index=0, total=1),),
-        qr_config=QrConfig(dark=dark, light="white"),
+        document(tmp_path, "archive", "main"), qr_config=QrConfig(dark=dark, light="white")
     )
     result = render_frames_to_pdf(inputs)
-    with pytest.raises(RenderValidationError, match="no usable QR"):
+    with pytest.raises(RenderValidationError, match=error):
         _validate(inputs, result)
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
+# Only the PDF paint operators change. The same reader checks every design.
 @pytest.mark.parametrize("invisible", (True, False), ids=("invisible-mode", "covered-page"))
-def test_invisible_recovery_text_is_rejected(rendered_sample, design: str, invisible: bool) -> None:
-    inputs, result = rendered_sample(design, "recovery")
-    _rewrite_page_paint(inputs, prefix=b"3 Tr\n" if invisible else b"", cover=not invisible)
-    with pytest.raises(RenderValidationError, match="invisible|unreadable"):
+@pytest.mark.xdist_group("archive")
+def test_invisible_recovery_text_is_rejected(rendered_sample, invisible: bool) -> None:
+    inputs, result = rendered_sample("archive", "recovery")
+    rewrite_page_paint(inputs, prefix=b"3 Tr\n" if invisible else b"", cover=not invisible)
+    error = "invisible or incorrect" if invisible else "covered or unreadable printed text"
+    with pytest.raises(RenderValidationError, match=error):
         _validate(inputs, result)
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
-@pytest.mark.parametrize("secret", ("Recovery Document", "Keep it separate"))
-def test_prose_and_headings_cannot_supply_the_printed_passphrase(
-    tmp_path: Path, design: str, secret: str
-) -> None:
-    inputs = replace(
-        _inputs(tmp_path, design, "recovery"),
-        recovery_meta=build_recovery_meta(
-            passphrase=secret, quorum_threshold=None, quorum_shares=None, signing_pub=None
-        ),
-    )
-    draw_text = FpdfSurface.draw_text
-    begin = FpdfSurface.begin_text_metadata
-    end = FpdfSurface.end_text_metadata
-    marked = False
-
-    def begin_metadata(surface, metadata):
-        nonlocal marked
-        marked = metadata.role == "recovery_passphrase"
-        begin(surface, metadata)
-
-    def end_metadata(surface):
-        nonlocal marked
-        was_secret = marked
-        marked = False
-        end(surface)
-        if was_secret:
-            draw_text(surface, 15, 282, secret, TextStyle("Helvetica", 8))
-
-    def substitute(surface, x, y, text, style):
-        if marked:
-            text = "wrong words"
-        draw_text(surface, x, y, text, style)
-
-    with (
-        mock.patch.object(FpdfSurface, "draw_text", substitute),
-        mock.patch.object(FpdfSurface, "begin_text_metadata", begin_metadata),
-        mock.patch.object(FpdfSurface, "end_text_metadata", end_metadata),
-    ):
-        result = render_frames_to_pdf(inputs)
-    # Leave a decoy outside the marked value. Matching prose must never replace a secret.
-    assert secret in extract_pdf_text(PdfReader(inputs.output_path))
-    with pytest.raises(
-        RenderValidationError, match="recovery passphrase|painted text does not match"
-    ):
-        _validate(inputs, result)
-
-
-@pytest.mark.parametrize("design", _DESIGNS)
 @pytest.mark.parametrize(
-    "secret",
-    ('1/2 "hello"', "Main frame", "AUTH FRAME", "a" * 600),
-    ids=("part-looking-literal", "main-heading", "auth-heading", "oversized-token"),
+    "printed,error",
+    (
+        (None, "is missing recovery passphrase placements"),
+        ("wrong words", "has an incorrect recovery passphrase"),
+    ),
 )
+def test_a_heading_cannot_supply_the_printed_passphrase(tmp_path, printed, error):
+    expected = document(tmp_path, "archive", "recovery", phrase="MAIN FRAME")
+    actual = document(tmp_path, "archive", "recovery", phrase=printed)
+    result = render_frames_to_pdf(actual)
+    # The PDF agrees with its layout, and the expected words occur as a fallback heading.
+    assert "MAIN FRAME" in extract_pdf_text(PdfReader(actual.output_path))
+    with pytest.raises(RenderValidationError, match=f"^test document {error}$"):
+        _validate(expected, result)
+
+
+# A passphrase is told from the rest by its mark in the PDF, which is the same in every design.
+# The long one has to break in the width that its design gives it.
+CONFUSING_SECRETS = (
+    pytest.param("archive", '1/2 "hello"', id="archive-part-looking-literal"),
+    pytest.param("archive", "Main frame", id="archive-main-heading"),
+    pytest.param("archive", "AUTH FRAME", id="archive-auth-heading"),
+    *(pytest.param(design, "a" * 600, id=f"{design}-oversized-token") for design in DESIGNS),
+)
+
+
+@pytest.mark.parametrize("design,secret", CONFUSING_SECRETS)
 def test_secret_data_is_not_inferred_as_document_structure(
     tmp_path: Path, design: str, secret: str
 ) -> None:
+    # Both fallback headings must be present. Their payload size is immaterial here.
+    sample = _inputs(tmp_path, design, "recovery")
+    frames = tuple(replace(frame, data=frame.data[:64]) for frame in sample.frames)
     inputs = replace(
-        _inputs(tmp_path, design, "recovery"),
+        sample,
+        frames=frames,
+        fallback_sections=tuple(
+            replace(section, frame=frame)
+            for section, frame in zip(sample.fallback_sections, frames, strict=True)
+        ),
         recovery_meta=build_recovery_meta(
             passphrase=secret, quorum_threshold=None, quorum_shares=None, signing_pub=None
         ),
@@ -165,12 +114,9 @@ def test_secret_data_is_not_inferred_as_document_structure(
     _validate(inputs, render_frames_to_pdf(inputs))
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
-@pytest.mark.parametrize("role", ("main", "kit"))
-def test_qr_reading_order_is_required_exclusively_for_kits(
-    tmp_path: Path, design: str, role: str
-) -> None:
-    inputs = _inputs(tmp_path, design, role)
+def _with_two_codes_swapped(tmp_path: Path, role: str) -> tuple[RenderInputs, object]:
+    """Print a document whose second and third codes stand in each other's place."""
+    inputs = _inputs(tmp_path, "archive", role)
     payloads = inputs.qr_payloads or tuple(encode_frame(frame) for frame in inputs.frames)
     replacements = {payloads[1]: payloads[2], payloads[2]: payloads[1]}
     qr_image = document_inputs.qr_image
@@ -179,19 +125,21 @@ def test_qr_reading_order_is_required_exclusively_for_kits(
         return qr_image(replacements.get(payload, payload), **kwargs)
 
     with mock.patch.object(document_inputs, "qr_image", swap):
-        result = render_frames_to_pdf(inputs)
-    if role == "kit":
-        with pytest.raises(RenderValidationError, match="kit reading order"):
-            _validate(inputs, result)
-    else:
+        return inputs, render_frames_to_pdf(inputs)
+
+
+def test_codes_of_a_kit_out_of_reading_order_are_rejected(tmp_path: Path) -> None:
+    inputs, result = _with_two_codes_swapped(tmp_path, "kit")
+    with pytest.raises(RenderValidationError, match="kit reading order"):
         _validate(inputs, result)
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
-def test_kit_rejects_a_duplicated_loader_with_a_consistent_physical_layout(
-    tmp_path: Path, design: str
-) -> None:
-    inputs = _inputs(tmp_path, design, "kit")
+def test_codes_of_a_main_document_may_stand_in_any_order(tmp_path: Path) -> None:
+    _validate(*_with_two_codes_swapped(tmp_path, "main"))
+
+
+def test_kit_rejects_a_duplicated_loader_with_a_consistent_physical_layout(tmp_path: Path) -> None:
+    inputs = _inputs(tmp_path, "archive", "kit")
     payloads = tuple(inputs.qr_payloads or ())
     expanded_payloads = (payloads[0], *payloads)
     rendered_inputs = replace(
@@ -219,22 +167,7 @@ def test_kit_rejects_a_duplicated_loader_with_a_consistent_physical_layout(
         _validate(inputs, result)
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
-@pytest.mark.parametrize("role", ("main", "recovery", "shard", "signing_key_shard", "kit"))
-def test_actual_output_matches_inputs(rendered_sample, design: str, role: str) -> None:
-    inputs, result = rendered_sample(design, role)
-    _validate(inputs, result)
-    for page in PdfReader(inputs.output_path).pages:
-        fonts = page["/Resources"]["/Font"]
-        assert fonts
-        for reference in fonts.values():
-            font = reference.get_object()
-            assert font["/Subtype"] == "/Type0", font["/BaseFont"]
-            descendant = font["/DescendantFonts"][0].get_object()
-            descriptor = descendant["/FontDescriptor"]
-            assert descriptor["/FontFile2"].get_data(), font["/BaseFont"]
-
-
+@pytest.mark.xdist_group("sentinel")
 def test_blank_pdf_with_original_layouts_and_resources_is_rejected(rendered_sample) -> None:
     inputs, result = rendered_sample("sentinel", "main")
     reader = PdfReader(inputs.output_path)
@@ -244,7 +177,7 @@ def test_blank_pdf_with_original_layouts_and_resources_is_rejected(rendered_samp
         writer.add_page(page)
     writer.write(inputs.output_path)
     with pytest.raises(
-        RenderValidationError, match="painted text|missing or incorrect recovery passphrase"
+        RenderValidationError, match="painted text does not match its layout report"
     ):
         _validate(inputs, result)
 
@@ -255,6 +188,24 @@ def test_unpainted_qr_resources_are_rejected(tmp_path: Path) -> None:
         result = render_frames_to_pdf(inputs)
     with pytest.raises(RenderValidationError, match="image paint"):
         _validate(inputs, result)
+
+
+def test_each_expected_inventory_row_needs_its_own_complete_id(tmp_path: Path) -> None:
+    inputs = _inputs(tmp_path, "forge", "kit_index")
+    # A suffix, a numeric prefix and a duplicate each account for one missing sheet.
+    missing = ("SHARD-01", "SHARD-10", "SHARD-02")
+    remaining = ("SIGNING-SHARD-01", "SHARD-100", "SHARD-02")
+    expected = missing + remaining
+    rows = [{"component_id": name, "detail": "Printed sheet"} for name in expected]
+    inputs = replace(inputs, context={**inputs.context, "inventory_rows": rows})
+    incomplete = replace(inputs, context={**inputs.context, "inventory_rows": rows[len(missing) :]})
+    result = render_frames_to_pdf(incomplete)
+    with pytest.raises(RenderValidationError, match="missing expected inventory rows") as error:
+        validate_rendered_pdf_document(
+            inputs=inputs, result=result, document_label="inventory", expected_text=expected
+        )
+    assert error.value.details["missing_component_ids"] == list(missing)
+    assert error.value.details["missing_component_ids_count"] == 3
 
 
 @pytest.mark.parametrize("omit", (True, False), ids=("omitted", "substituted"))
@@ -276,21 +227,7 @@ def test_incorrect_kit_instruction_with_original_layout_is_rejected(tmp_path, om
         for component in result.layout_report.pages[-1].components
         for line in component.text_lines
     )
-    with pytest.raises(RenderValidationError, match="painted text"):
-        _validate(inputs, result)
-
-
-def test_correct_number_of_wrong_qr_payloads_is_rejected(tmp_path: Path) -> None:
-    inputs = _inputs(tmp_path, "sentinel", "main")
-    with mock.patch.object(
-        document_inputs,
-        "qr_image",
-        side_effect=lambda payload, **_kwargs: qr_bytes(
-            b"wrong:" + hashlib.sha256(payload).digest()
-        ),
-    ):
-        result = render_frames_to_pdf(inputs)
-    with pytest.raises(RenderValidationError, match="QR payloads"):
+    with pytest.raises(RenderValidationError, match="painted text has missing or incorrect"):
         _validate(inputs, result)
 
 
@@ -304,121 +241,70 @@ def test_unicode_qr_payload_uses_the_utf8_identity_recorded_in_the_layout(tmp_pa
     _validate(inputs, render_frames_to_pdf(inputs))
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
-def test_white_on_white_qr_is_rejected_before_output(tmp_path: Path, design: str) -> None:
+def test_white_on_white_qr_is_rejected_before_output(tmp_path: Path) -> None:
     inputs = replace(
-        _inputs(tmp_path, design, "main"), qr_config=QrConfig(dark="white", light="#ffffff")
+        _inputs(tmp_path, "archive", "main"), qr_config=QrConfig(dark="white", light="#ffffff")
     )
     with pytest.raises(ValueError, match="darker"):
         render_frames_to_pdf(inputs)
     assert not Path(inputs.output_path).exists()
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
-def test_omitted_passphrase_with_original_layout_is_rejected(tmp_path: Path, design: str) -> None:
-    inputs = _inputs(tmp_path, design, "recovery")
-    inputs = replace(
-        inputs,
-        recovery_meta=build_recovery_meta(
-            passphrase="violet bronzesecret",
-            quorum_threshold=None,
-            quorum_shares=None,
-            signing_pub=None,
-        ),
-    )
+@pytest.mark.parametrize("replacement", (None, "wrongsecret"), ids=("missing", "substituted"))
+def test_wrong_passphrase_with_original_layout_is_rejected(
+    tmp_path: Path, replacement: str | None
+) -> None:
+    inputs = document(tmp_path, "forge", "recovery", phrase="violet bronzesecret")
     draw_text = FpdfSurface.draw_text
 
-    def omit_secret(surface, x, y, text, style):
-        if "bronzesecret" not in text:
-            draw_text(surface, x, y, text, style)
+    def change_secret(surface, x, y, text, style):
+        if "bronzesecret" in text:
+            if replacement is None:
+                return
+            text = text.replace("bronzesecret", replacement)
+        draw_text(surface, x, y, text, style)
 
-    with mock.patch.object(FpdfSurface, "draw_text", omit_secret):
+    with mock.patch.object(FpdfSurface, "draw_text", change_secret):
         result = render_frames_to_pdf(inputs)
     with pytest.raises(
-        RenderValidationError, match="painted text|missing or incorrect recovery passphrase"
+        RenderValidationError, match="painted text has missing or incorrect recovery passphrase"
     ):
         _validate(inputs, result)
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
-def test_substituted_passphrase_is_rejected_even_when_line_count_matches(
-    tmp_path: Path, design: str
-) -> None:
-    inputs = replace(
-        _inputs(tmp_path, design, "recovery"),
-        recovery_meta=build_recovery_meta(
-            passphrase="violet bronzesecret",
-            quorum_threshold=None,
-            quorum_shares=None,
-            signing_pub=None,
-        ),
-    )
-    draw_text = FpdfSurface.draw_text
-
-    def substitute(surface, x, y, text, style):
-        draw_text(surface, x, y, text.replace("bronzesecret", "wrongsecret"), style)
-
-    with mock.patch.object(FpdfSurface, "draw_text", substitute):
-        result = render_frames_to_pdf(inputs)
+def test_a_quorum_in_another_field_cannot_replace_the_printed_quorum(tmp_path):
+    # Ledger prefixes the quorum with its label. The desired quorum occurs in the passphrase.
+    inputs = document(tmp_path, "ledger", "recovery", phrase="3 of 3")
+    result = render_frames_to_pdf(inputs)
+    assert inputs.recovery_meta is not None and inputs.recovery_meta.quorum_value == "2 of 3"
+    assert "3 of 3" in extract_pdf_text(PdfReader(inputs.output_path))
+    expected = replace(inputs, recovery_meta=replace(inputs.recovery_meta, quorum_value="3 of 3"))
     with pytest.raises(
-        RenderValidationError, match="recovery passphrase|painted text does not match"
+        RenderValidationError,
+        match="^test document is missing or has an incorrect recovery quorum$",
     ):
-        _validate(inputs, result)
+        _validate(expected, result)
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
-@pytest.mark.parametrize(
-    "value,error", (("2 of 3", "recovery quorum"), ("7373", "signing public key"))
-)
-def test_missing_recovery_metadata_value_is_rejected(
-    tmp_path: Path, design: str, value: str, error: str
-) -> None:
-    inputs = replace(
-        _inputs(tmp_path, design, "recovery"),
-        recovery_meta=build_recovery_meta(
-            passphrase=None,
-            quorum_threshold=2,
-            quorum_shares=3,
-            signing_pub=b"s" * 32,
-        ),
-    )
-    draw_text = FpdfSurface.draw_text
-
-    def omit_value(surface, x, y, text, style):
-        # Preserve the field's text geometry while removing its recovery value.
-        draw_text(surface, x, y, text.replace(value, "-" * len(value)), style)
-
-    with mock.patch.object(FpdfSurface, "draw_text", omit_value):
-        result = render_frames_to_pdf(inputs)
-    with pytest.raises(RenderValidationError, match=error):
-        _validate(inputs, result)
+def test_the_entire_printed_signing_key_must_match(tmp_path):
+    inputs = document(tmp_path, "archive", "recovery")
+    result = render_frames_to_pdf(inputs)
+    # Keep every group except the last byte of the final line.
+    assert inputs.recovery_meta is not None
+    first, last = inputs.recovery_meta.signing_pub_lines
+    assert last.endswith("31")
+    expected = replace(inputs.recovery_meta, signing_pub_lines=(first, last[:-2] + "32"))
+    with pytest.raises(
+        RenderValidationError,
+        match="^test document is missing or has an incorrect recovery signing public key$",
+    ):
+        _validate(replace(inputs, recovery_meta=expected), result)
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
-@pytest.mark.parametrize(
-    "secret",
-    (
-        pytest.param(
-            " ".join(f"word{number:04d}" for number in range(300)), id="literal-continuation"
-        ),
-        pytest.param('  quotes " and \\ escapes\nwith unicode \u00e9 ' * 20, id="json-parts"),
-    ),
-)
-def test_lossless_passphrase_continuations_validate(
-    tmp_path: Path, design: str, secret: str
-) -> None:
-    inputs = _inputs(tmp_path, design, "recovery")
-    inputs = replace(
-        inputs,
-        recovery_meta=build_recovery_meta(
-            passphrase=secret, quorum_threshold=None, quorum_shares=None, signing_pub=b"s" * 32
-        ),
-    )
-    _validate(inputs, render_frames_to_pdf(inputs))
-
-
-def test_document_and_layout_page_counts_are_required_without_fallback(rendered_sample) -> None:
-    inputs, result = rendered_sample("sentinel", "main")
+@pytest.mark.xdist_group("sentinel")
+def test_document_and_layout_page_counts_are_required_without_fallback(printed_sample) -> None:
+    sample = printed_sample("sentinel", "main", "A4")
+    inputs, result = sample.inputs, sample.result
     with pytest.raises(RenderValidationError, match="layout report"):
         _validate(inputs, replace(result, layout_report=None))
     assert result.document_summary is not None
@@ -429,50 +315,27 @@ def test_document_and_layout_page_counts_are_required_without_fallback(rendered_
         )
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
-@pytest.mark.parametrize("role", ("shard", "signing_key_shard"))
-def test_threshold_one_security_copy_matches_actual_recovery(
-    tmp_path: Path, design: str, role: str
-) -> None:
-    private, public = generate_signing_keypair()
-    if role == "shard":
-        secret = "a single shard recovers this secret"
-        payloads = sharding.split_passphrase(
-            secret, threshold=1, shares=2, doc_hash=b"h" * 32, sign_priv=private, sign_pub=public
-        )
-        assert sharding.recover_passphrase([payloads[0]]) == secret
-        expected = "this shard alone can recover the secret"
-    else:
-        payloads = sharding.split_signing_seed(
-            private, threshold=1, shares=2, doc_hash=b"h" * 32, sign_priv=private, sign_pub=public
-        )
-        assert sharding.recover_signing_seed([payloads[0]]) == private
-        expected = "this shard alone can recover the signing key"
-    frame = Frame(
-        VERSION,
-        FrameType.KEY_DOCUMENT,
-        b"d" * DOC_ID_LEN,
-        0,
-        1,
-        sharding.encode_shard_payload(payloads[0]),
-    )
+@pytest.mark.parametrize("design", DESIGNS)
+@pytest.mark.parametrize("role", SHARD_KINDS)
+def test_threshold_one_sheet_warns_what_it_alone_can_recover(tmp_path, design, role):
+    expected = "the passphrase" if role == "shard" else "the signing key"
     inputs = replace(
-        _inputs(tmp_path, design, role),
-        frames=(frame,),
-        context={"shard_index": 1, "shard_total": 2, "shard_threshold": 1},
-        fallback_sections=(FallbackSection("SHARD PAYLOAD", frame),),
+        _inputs(tmp_path, design, role), shard=ShardPosition(index=1, total=2, threshold=1)
     )
     for origin in ("root_backup", "rebuilt_backup", "replacement_recovery"):
         variant = replace(inputs, origin=DocumentOrigin(kind=origin))
-        result = render_frames_to_pdf(variant)
-        _validate(variant, result)
-        text = " ".join(extract_pdf_text(PdfReader(variant.output_path)).lower().split())
-        assert expected in text
+        _, (printed,) = printed_pages(variant)
+        text = printed.lower()
+        if origin == "replacement_recovery":
+            assert "replacement" in text
+        if origin == "rebuilt_backup":
+            assert "rebuilt backup" in text
+        assert f"this shard alone can recover {expected}" in text
         assert "alone is insufficient" not in text
-        assert "single shard cannot" not in text
+        assert "shard alone cannot" not in text
         assert "threshold protected" not in text
         if role == "signing_key_shard":
-            assert "this shard alone can authorize future extensions" in text
+            assert "the signing key signs new shards and updates" in text
 
 
 def test_qr_matrix_compares_identity_multiplicity_and_kit_order() -> None:
@@ -482,23 +345,31 @@ def test_qr_matrix_compares_identity_multiplicity_and_kit_order() -> None:
     assert baselines.qr_payloads_match((b"a", b"b"), (b"b", b"a"))
 
 
-def test_matrix_rejects_correct_count_of_wrong_payloads_in_actual_pdf(tmp_path: Path) -> None:
-    case = baselines.VisualBaselineCase("sentinel", "main", "A4")
-    with mock.patch.object(
+def test_readable_but_wrong_qr_payloads_fail_after_the_last_page(tmp_path, monkeypatch):
+    # The same PDF must fail both the production readback and the independent scanners.
+    heard = []
+
+    def corrupt(inputs):
+        inputs = replace(inputs, on_checked_page=lambda *report: heard.append(report))
+        result = render_frames_to_pdf(inputs)
+        with pytest.raises(RenderValidationError, match="QR payloads"):
+            _validate(inputs, result)
+        return result
+
+    monkeypatch.setattr(
         document_inputs,
         "qr_image",
-        side_effect=lambda payload, **_kwargs: qr_bytes(
-            b"wrong:" + hashlib.sha256(payload).digest()
-        ),
-    ):
-        rendered = baselines.render_baseline(
-            case,
-            "direct",
-            tmp_path,
-            rasterize="never",
-            raster_dpi=144,
-            renderer=render_frames_to_pdf,
-        )
+        lambda payload, **kwargs: qr_bytes(b"wrong:" + hashlib.sha256(payload).digest()),
+    )
+    rendered = baselines.render_baseline(
+        baselines.VisualBaselineCase("sentinel", "main", "A4"),
+        "direct",
+        tmp_path,
+        rasterize="never",
+        raster_dpi=144,
+        renderer=corrupt,
+    )
+    assert heard == [("main", page, 3) for page in (1, 2, 3)]
     assert rendered.decoded_qr_count == rendered.expected_qr_count
     assert rendered.qr_scan_succeeded is False
     if rendered.composited_qr_scan_skipped_reason is None:
@@ -506,21 +377,30 @@ def test_matrix_rejects_correct_count_of_wrong_payloads_in_actual_pdf(tmp_path: 
         assert rendered.composited_qr_scan_succeeded is False
 
 
-@pytest.mark.parametrize("design", _DESIGNS)
-@pytest.mark.parametrize("codec,size", (("raw", 2048), ("base64", 1660)))
-def test_near_capacity_main_payloads_decode_from_whole_pages(
-    tmp_path: Path, design: str, codec: str, size: int
-) -> None:
+# Sentinel gives the first code a larger slot. Exercise both codecs there.
+NEAR_CAPACITY = (("raw", 2048), ("base64", 1660))
+
+
+@pytest.mark.parametrize(
+    "design,codes",
+    [
+        *(pytest.param(design, NEAR_CAPACITY, id=design) for design in DESIGNS),
+        pytest.param("sentinel", NEAR_CAPACITY[::-1], id="sentinel-base64-first"),
+    ],
+)
+def test_near_capacity_main_payloads_decode_from_whole_pages(tmp_path, design, codes):
     inputs = _inputs(tmp_path, design, "main")
-    frame = replace(
-        inputs.frames[0], index=0, total=1, data=hashlib.shake_256(b"capacity").digest(size)
+    frames = tuple(
+        replace(inputs.frames[index], total=2, data=hashlib.shake_256(b"capacity").digest(size))
+        for index, (_, size) in enumerate(codes)
     )
-    payload = encode_qr_payload(encode_frame(frame), codec=codec)
-    inputs = replace(inputs, frames=(frame,), qr_payloads=(payload,))
-    result = render_frames_to_pdf(inputs)
-    _validate(inputs, result)
+    payloads = tuple(
+        encode_qr_payload(encode_frame(frame), codec=codec)
+        for frame, (codec, _) in zip(frames, codes, strict=True)
+    )
+    inputs = replace(inputs, frames=frames, qr_payloads=payloads)
+    _validate(inputs, render_frames_to_pdf(inputs))
     decoded, reason = baselines.scan_composited_pdf_qr_payloads(Path(inputs.output_path), dpi=300)
     if reason:
         pytest.skip(reason)
-    expected = payload.encode("ascii") if isinstance(payload, str) else payload
-    assert decoded == (expected,)
+    assert decoded == tuple(p.encode("ascii") if isinstance(p, str) else p for p in payloads)

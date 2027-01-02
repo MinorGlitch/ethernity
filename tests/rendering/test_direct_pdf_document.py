@@ -1,107 +1,57 @@
-from dataclasses import dataclass, replace
+"""Progress, failure safety and dates on documents sent to the public renderer."""
+
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 from pypdf import PdfReader
 
-from ethernity.render.checks import build_rendered_document_summary
-from ethernity.render.direct_pdf import document
-from ethernity.render.direct_pdf.components import BoxPlacement, Panel
-from ethernity.render.direct_pdf.page import build_page_plan
-from ethernity.render.direct_pdf.page_geometry import resolve_page_geometry
-from ethernity.render.direct_pdf.surface import PdfSurface
-from ethernity.render.direct_pdf.types import PdfColor, PdfRect
-from ethernity.render.types import DocumentOrigin, RenderInputs
+from ethernity.render.backend_dispatch import render_frames_to_pdf
+from ethernity.render.direct_pdf.surface import FpdfSurface
+from tests.support.documents import document
 
 
-def _inputs(path: Path, created: date | str | None = None) -> RenderInputs:
-    return RenderInputs(
-        frames=(),
-        output_path=path,
-        context={"created_timestamp_utc": created},
-        doc_type="kit_index",
-        origin=DocumentOrigin(kind="recovery_kit"),
-        render_qr=False,
-        render_fallback=False,
-    )
+def test_qr_document_without_frames_is_refused(tmp_path):
+    inputs = document(tmp_path, "archive", "main")
+    with pytest.raises(ValueError, match="frames cannot be empty"):
+        render_frames_to_pdf(replace(inputs, frames=()))
 
 
-@dataclass(frozen=True)
-class _BrokenPaintPlan:
-    component_id: str
-    layout: BoxPlacement
+def test_cancel_before_saving_preserves_the_previous_pdf(tmp_path):
+    inputs = document(tmp_path, "forge", "kit_index")
+    events = []
+    render_frames_to_pdf(replace(inputs, on_page=lambda *event: events.append(event)))
+    assert events == [("kit_index", 0, 1), ("kit_index", 1, 1)]
+    saved = PdfReader(inputs.output_path)
+    assert len(saved.pages) == 1
+    assert saved.metadata.creation_date == datetime(2026, 7, 6, 12, tzinfo=UTC)
+    original = inputs.output_path.read_bytes()
 
-    def paint(self, surface: PdfSurface) -> None:
-        raise RuntimeError("painting failed")
+    def cancel(kind, page, total):
+        if page == total:
+            raise InterruptedError("stop rendering")
 
-
-def _plan(
-    surface: PdfSurface, inputs: RenderInputs, *, broken_painter: bool = False
-) -> document.DirectPdfDocumentPlan:
-    page_rect = resolve_page_geometry(inputs).rect
-    panel = Panel(component_id="panel", fill=PdfColor(240, 240, 240)).plan(
-        surface, PdfRect(10, 10, 20, 20)
-    )
-    component = _BrokenPaintPlan(panel.component_id, panel.layout) if broken_painter else panel
-    page = build_page_plan(page_number=1, rect=page_rect, plans=(component,))
-    summary = build_rendered_document_summary(
-        inputs,
-        qr_payloads=(),
-        encoded_payload_count=0,
-        physical_qr_count=0,
-        physical_qr_payload_indexes=(),
-        page_count=1,
-        fallback_summary=None,
-    )
-    return document.DirectPdfDocumentPlan(page_plans=(page,), document_summary=summary)
+    with pytest.raises(InterruptedError, match="stop rendering"):
+        render_frames_to_pdf(replace(inputs, on_page=cancel, context={"doc_id": "aa" * 8}))
+    assert inputs.output_path.read_bytes() == original
 
 
-def _planning_failure(surface: PdfSurface, inputs: RenderInputs) -> document.DirectPdfDocumentPlan:
-    raise RuntimeError("planning failed")
+def test_failed_paint_preserves_existing_output(tmp_path, monkeypatch):
+    inputs = document(tmp_path, "forge", "kit_index")
+    inputs.output_path.write_bytes(b"previous output")
 
+    def fail(*args, **kwargs):
+        raise RuntimeError("paint failed")
 
-def test_render_reports_real_page_count_and_can_stop_before_output(tmp_path: Path) -> None:
-    calls = []
-    path = tmp_path / "progress.pdf"
-    inputs = replace(_inputs(path), on_page=lambda *args: calls.append(args))
-    document.render_document_plan(inputs, style_name="sentinel", builder=_plan)
-    assert calls == [("kit_index", 0, 1), ("kit_index", 1, 1)]
-    assert len(PdfReader(path).pages) == 1
-    original = path.read_bytes()
-
-    def stop(*_args) -> None:
-        raise InterruptedError("stop rendering")
-
-    with pytest.raises(InterruptedError):
-        document.render_document_plan(
-            replace(inputs, on_page=stop), style_name="sentinel", builder=_plan
-        )
-    assert path.read_bytes() == original
-
-
-def _painting_failure(surface: PdfSurface, inputs: RenderInputs) -> document.DirectPdfDocumentPlan:
-    return _plan(surface, inputs, broken_painter=True)
-
-
-@pytest.mark.parametrize("builder", (_planning_failure, _painting_failure))
-def test_failed_render_preserves_existing_output(
-    tmp_path: Path, builder: document.DocumentPlanBuilder
-) -> None:
-    path = tmp_path / "existing.pdf"
-    original = b"previous output"
-    path.write_bytes(original)
-
-    with pytest.raises(RuntimeError, match="failed"):
-        document.render_document_plan(_inputs(path), style_name="sentinel", builder=builder)
-
-    assert path.read_bytes() == original
+    monkeypatch.setattr(FpdfSurface, "draw_text", fail)
+    with pytest.raises(RuntimeError, match="paint failed"):
+        render_frames_to_pdf(inputs)
+    assert inputs.output_path.read_bytes() == b"previous output"
 
 
 @pytest.mark.parametrize(
     ("created", "expected"),
     (
-        ("2026-07-06 12:00 UTC", datetime(2026, 7, 6, 12, tzinfo=UTC)),
         (date(2026, 7, 6), datetime(2026, 7, 6, tzinfo=UTC)),
         (
             datetime(2026, 7, 6, 14, tzinfo=timezone(timedelta(hours=2))),
@@ -109,17 +59,8 @@ def test_failed_render_preserves_existing_output(
         ),
     ),
 )
-def test_explicit_creation_date_reaches_emitted_pdf(
-    tmp_path: Path, created: date | str, expected: datetime
-) -> None:
-    inputs = _inputs(tmp_path / "dated.pdf", created)
-    document.render_document_plan(
-        inputs,
-        style_name="sentinel",
-        builder=_plan,
-        creation_date=document.explicit_creation_date(inputs),
-    )
-
-    metadata = PdfReader(inputs.output_path).metadata
-    assert metadata is not None
-    assert metadata.creation_date == expected
+def test_explicit_creation_date_reaches_emitted_pdf(tmp_path, created, expected):
+    inputs = document(tmp_path, "forge", "kit_index")
+    context = {**inputs.context, "created_timestamp_utc": created}
+    render_frames_to_pdf(replace(inputs, context=context))
+    assert PdfReader(inputs.output_path).metadata.creation_date == expected

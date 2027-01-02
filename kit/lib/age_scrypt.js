@@ -31,7 +31,10 @@ const LABEL_PAYLOAD = textEncoder.encode("payload");
 const CHUNK_SIZE = 64 * 1024;
 const TAG_SIZE = 16;
 const STREAM_BLOCK_BYTES = CHUNK_SIZE + TAG_SIZE;
-export const MAX_BROWSER_AGE_SCRYPT_LOG_N = 20;
+// age picks the factor by timing the computer that writes a backup and sets no upper limit.
+// 22 needs one 4 GiB buffer, the largest every major browser engine allocates. Keep this equal
+// to MAX_RECOVERY_SCRYPT_LOG_N in the desktop reader (src/ethernity/crypto/age_policy.py).
+export const MAX_BROWSER_AGE_SCRYPT_LOG_N = 22;
 export const MAX_SCRYPT_LOG_N = MAX_BROWSER_AGE_SCRYPT_LOG_N;
 export const MAX_RECOVERY_SCRYPT_WORK = 8 * 2 ** MAX_BROWSER_AGE_SCRYPT_LOG_N;
 export const SCRYPT_WORKER_UNAVAILABLE =
@@ -182,7 +185,7 @@ function deriveScryptKey(passphrase, profile, { signal, onScrypt } = {}) {
   if (signal?.aborted) {
     throw new RecoveryError("CANCELLED", "scrypt operation was cancelled");
   }
-  onScrypt?.(true);
+  onScrypt?.(true, profile.work);
   try {
     return scrypt(passphrase, profile.labelAndSalt, {
       N: profile.work,

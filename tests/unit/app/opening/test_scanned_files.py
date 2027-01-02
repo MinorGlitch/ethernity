@@ -1,0 +1,271 @@
+"""What is scanned from a file is kept while the file stays the same, and only when it went well."""
+
+from __future__ import annotations
+
+import os
+from copy import deepcopy
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from ethernity.app.desk.opening import scanned_files
+from ethernity.app.desk.opening.scanned_files import ScannedFiles
+from ethernity.encoding.framing import encode_frame
+from ethernity.jobs.shared.recovery import frame_inputs
+from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
+from ethernity.jobs.shared.recovery.session import RecoverySession
+from ethernity.qr.scan import NoQrPayloadsError, QrScanError, scan_qr_payloads_with_sources
+from tests.support.backups import small_backup
+from tests.support.counting import CountedScans, write_picture
+
+
+@pytest.fixture
+def page(tmp_path: Path) -> Path:
+    return write_picture(tmp_path / "album" / "page.png", b"first")
+
+
+@pytest.fixture
+def kept() -> ScannedFiles:
+    return ScannedFiles()
+
+
+@pytest.fixture
+def version(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """Says the version of every file, in place of the disk."""
+
+    version = Mock(return_value="1")
+    monkeypatch.setattr(scanned_files, "source_files_version", version)
+    return version
+
+
+def rewrite(page: Path, *codes: bytes) -> None:
+    """Another picture takes the place of this one."""
+
+    write_picture(page.with_name("new.png"), *codes).replace(page)
+
+
+def codes_of(path: Path, kept: ScannedFiles) -> list[bytes]:
+    return [found.data for found in scan_qr_payloads_with_sources([path], store=kept)]
+
+
+# What is kept
+
+
+def test_the_cache_key_is_shared_by_the_folder_but_changes_on_rewrite_or_touch(
+    page: Path, kept: ScannedFiles, scans: CountedScans
+) -> None:
+    assert codes_of(page, kept) == codes_of(page.parent, kept) == [b"first"]
+    assert scans.counts == {"page.png": 1}
+
+    rewrite(page, b"second")
+    assert codes_of(page, kept) == [b"second"]
+    assert scans.counts == {"page.png": 2}
+
+    os.utime(page, (1, 1))
+    assert codes_of(page, kept) == [b"second"]
+    assert scans.counts == {"page.png": 3}
+
+
+def test_what_was_scanned_during_a_change_is_not_kept_for_the_version_before(
+    page: Path, kept: ScannedFiles, version: Mock
+) -> None:
+    version.side_effect = ["1", "2"]
+    assert kept.payloads_of(page, lambda: [b"first"]) == [b"first"]
+    version.side_effect = None
+
+    assert kept.payloads_of(page, lambda: [b"scanned"]) == [b"scanned"]
+
+
+def test_a_scan_that_failed_leaves_nothing_of_the_version_before(
+    page: Path, kept: ScannedFiles, version: Mock
+) -> None:
+    kept.payloads_of(page, lambda: [b"first"])
+    version.return_value = "2"
+    with pytest.raises(QrScanError):
+        kept.payloads_of(page, Mock(side_effect=QrScanError("failed")))
+    version.return_value = "1"
+
+    assert kept.payloads_of(page, lambda: [b"scanned"]) == [b"scanned"]
+
+
+def test_whoever_gets_the_payloads_can_change_the_list(page: Path, kept: ScannedFiles) -> None:
+    for _ in range(3):
+        payloads = kept.payloads_of(page, lambda: [b"first"])
+        assert payloads == [b"first"]
+        payloads.clear()
+
+
+def test_a_file_that_has_no_version_is_scanned_each_time(
+    page: Path, kept: ScannedFiles, version: Mock
+) -> None:
+    """Asking for the version never makes a scan fail that would have gone well."""
+
+    version.side_effect = PermissionError
+    scan = Mock(return_value=[b"first"])
+
+    assert [kept.payloads_of(page, scan) for _ in range(2)] == [[b"first"], [b"first"]]
+    assert scan.call_count == 2
+
+
+def test_nothing_is_kept_of_a_file_that_is_only_there_during_its_scan(
+    page: Path, kept: ScannedFiles
+) -> None:
+    """As on a network disk that comes and goes. Every file that is gone looks the same."""
+
+    page.unlink()
+
+    def scan(code: bytes) -> list[bytes]:
+        write_picture(page, code)
+        page.unlink()
+        return [code]
+
+    assert kept.payloads_of(page, lambda: scan(b"first")) == [b"first"]
+    assert kept.payloads_of(page, lambda: scan(b"second")) == [b"second"]
+
+
+# Files that are refused
+
+
+def test_a_file_without_codes_is_kept_in_a_folder_and_still_refused_on_its_own(
+    page: Path, kept: ScannedFiles, scans: CountedScans
+) -> None:
+    blank = write_picture(page.with_name("blank.png"))
+
+    assert [codes_of(page.parent, kept) for _ in range(2)] == [[b"first"]] * 2
+    assert scans.counts == {"blank.png": 1, "page.png": 1}
+    # The first refusal drops the cached result. Later refusals must scan anew.
+    for expected in (1, 2, 3):
+        with pytest.raises(NoQrPayloadsError, match="explicit scan input contains no QR codes"):
+            codes_of(blank, kept)
+        assert scans.counts == {"blank.png": expected, "page.png": 1}
+
+
+def test_a_file_with_a_wrong_code_is_refused_on_its_own_and_not_kept(
+    tmp_path: Path, kept: ScannedFiles, scans: CountedScans
+) -> None:
+    folder = tmp_path / "album"
+    write_picture(folder / "page.png", encode_frame(small_backup().signed[0]))
+    foreign = write_picture(folder / "foreign.png", b"https://example.org")
+
+    with frame_inputs.scan_store(kept):
+        assert len(frame_inputs.frames_from_scan([str(folder)])) == 1
+        for _ in range(2):
+            with pytest.raises(ValueError, match="explicit scan input yielded invalid QR payload"):
+                frame_inputs.frames_from_scan([str(foreign)])
+
+    # It is kept after the folder. The first refusal drops it.
+    assert scans.counts == {"page.png": 1, "foreign.png": 2}
+
+
+def test_a_recovery_kit_is_kept_beside_pages_and_not_when_it_is_refused_on_its_own(
+    tmp_path: Path, kept: ScannedFiles, scans: CountedScans
+) -> None:
+    page = write_picture(tmp_path / "page.png", encode_frame(small_backup().signed[0]))
+    kit = write_picture(
+        tmp_path / "kit.png", b"<script>(globalThis._k||(globalThis._k=[])).push(1)"
+    )
+
+    with frame_inputs.scan_store(kept):
+        for _ in range(2):
+            assert len(frame_inputs.frames_from_scan([str(page), str(kit)])) == 1
+        assert scans.counts == {"page.png": 1, "kit.png": 1}
+        for _ in range(2):
+            with pytest.raises(frame_inputs.NoQrFramesError, match="no QR payloads found"):
+                frame_inputs.frames_from_scan([str(kit)])
+
+    # The first refusal drops it.
+    assert scans.counts == {"page.png": 1, "kit.png": 2}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need a right of their own there")
+def test_a_link_is_refused_although_its_file_is_kept(
+    page: Path, kept: ScannedFiles, scans: CountedScans
+) -> None:
+    codes_of(page, kept)
+    moved = page.rename(page.parent.parent / "moved.png")
+    page.symlink_to(moved)
+
+    for path in (page, page.parent):
+        with pytest.raises(QrScanError, match="must not be a symlink"):
+            codes_of(path, kept)
+    assert scans.counts == {"page.png": 1}
+
+
+# How long it is kept
+
+
+def test_nothing_is_kept_of_a_file_that_is_gone(page: Path, kept: ScannedFiles) -> None:
+    """It comes back with the same version when its folder does."""
+
+    kept.payloads_of(page, lambda: [b"first"])
+    away = page.parent.rename(page.parent.with_name("away"))
+    kept.keep_only([page.parent])
+    away.rename(page.parent)
+
+    assert kept.payloads_of(page, lambda: [b"scanned"]) == [b"scanned"]
+
+
+def test_the_files_that_are_still_used_are_kept_without_a_look_at_the_disk(
+    page: Path, tmp_path: Path, kept: ScannedFiles, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unused = write_picture(tmp_path / "unused.png", b"one")
+    for path in (page, unused):
+        kept.payloads_of(path, lambda: [b"first"])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", lambda *_args, **_options: pytest.fail("It asked the disk"))
+        kept.keep_only([page.parent], look_at_disk=False)
+
+    assert kept.payloads_of(page, lambda: [b"again"]) == [b"first"]
+    assert kept.payloads_of(unused, lambda: [b"again"]) == [b"again"]
+
+
+def test_a_changed_file_that_was_kept_without_a_look_is_scanned_when_it_is_asked_for(
+    page: Path, kept: ScannedFiles
+) -> None:
+    kept.payloads_of(page, lambda: [b"first"])
+    page.write_bytes(b"something else")
+
+    kept.keep_only([page.parent], look_at_disk=False)
+
+    assert kept.payloads_of(page, lambda: [b"again"]) == [b"again"]
+
+
+def test_a_scan_that_ends_after_the_store_was_closed_is_not_kept(
+    page: Path, kept: ScannedFiles, scans: CountedScans
+) -> None:
+    copy = deepcopy(kept)
+    scans.after_the_next(page, kept.close)
+
+    assert codes_of(page, kept) == [b"first"]
+    assert codes_of(page, copy) == codes_of(page, kept) == [b"first"]
+    assert scans.counts == {"page.png": 3}
+
+
+# Who gets a store
+
+
+def test_scan_store_scope_and_session_isolation(
+    pages: Path, kept: ScannedFiles, scans: CountedScans
+) -> None:
+    request = RecoveryInputs(source_paths=(pages,))
+    session = RecoverySession(scans=kept)
+    copy = deepcopy(session)
+    source = session.load_source(request)
+    assert repr(session) == repr(RecoverySession())
+    assert copy.load_source(request) == source
+    assert set(scans.counts.values()) == {1}
+
+    with frame_inputs.scan_store(kept):
+        assert tuple(frame_inputs.frames_from_scan([str(pages)])) == source.frames
+        assert set(scans.counts.values()) == {1}
+        # A session chooses its own store, even inside another caller's context.
+        assert RecoverySession().load_source(request) == source
+        assert set(scans.counts.values()) == {2}
+        with frame_inputs.scan_store(None):
+            frame_inputs.frames_from_scan([str(pages)])
+        frame_inputs.frames_from_scan([str(pages)])
+        assert set(scans.counts.values()) == {3}
+    frame_inputs.frames_from_scan([str(pages)])
+    assert set(scans.counts.values()) == {4}

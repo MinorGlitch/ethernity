@@ -6,15 +6,16 @@ This file contains stable operating rules for coding agents in this repository. 
 durable, and source-linked. Do not turn it into a copied inventory of the codebase; copied
 inventories go stale faster than code.
 
-Ethernity is a Python CLI/Textual app with a browser-based recovery kit. Treat cryptography,
-format compatibility, recovery behavior, rendering output, and packaging as high-risk areas.
+Ethernity is a Python Textual app with a small scriptable command and a browser-based recovery kit.
+Treat cryptography, format compatibility, recovery behavior, rendering output, and packaging as
+high-risk areas.
 
 ## First moves
 
 - Start from the current working tree, including uncommitted and untracked files.
 - Check `git status --short` before editing. Assume existing changes belong to the user.
 - Use `rg`/`rg --files` for search. Read the nearby code before changing behavior.
-- Prefer the narrowest change that satisfies the task and fits existing module boundaries.
+- Prefer the narrowest change that satisfies the task and fits the structure below.
 - Do not preserve a rule here just because it is written here. Verify against the source of truth
   below when a rule, command, or path looks stale.
 
@@ -22,8 +23,11 @@ format compatibility, recovery behavior, rendering output, and packaging as high
 
 - Python package metadata, dependency groups, Ruff, Pyrefly, pytest, and coverage settings:
   `pyproject.toml`.
+- Import boundaries are enforced by `tests/unit/test_layer_dependencies.py`.
 - Scriptable task commands: `src/ethernity/run/command_registry.py` and
   `src/ethernity/run/cli.py`.
+- What `ethernity run` prints: `tests/unit/run_output_is_unchanged.txt` and
+  `tests/integration/run_output_*.txt`. What the desk shows: `tests/visual/snapshots/`.
 - CI gates and release checks: `.github/workflows/ci.yml`,
   `.github/workflows/pyinstaller.yml`, `.github/workflows/homebrew-rehearsal.yml`, and
   `.github/workflows/homebrew-tap.yml`.
@@ -49,31 +53,80 @@ format compatibility, recovery behavior, rendering output, and packaging as high
   explicit user approval.
 - Keep generated or incidental metadata churn out of your patch.
 
-## Architecture boundaries
+## Architecture
 
-- `src/ethernity/app/`: Textual UI, screens, widgets, bindings, and UI state wiring only.
-  Do not hide domain rules here.
-- `src/ethernity/run/`: Click-based scriptable commands and command output handling.
-  Keep command flags thin; delegate validation and execution to task/domain layers.
-- `src/ethernity/tasks/`: task state, validation, preview, execution adapters, and presentation
-  models shared by the app and command runner.
-- `src/ethernity/workflows/`: adapter-neutral application use cases with typed requests, issues,
-  assessments, and execution results. Do not accept CLI argument models or return UI/JSON models.
-- `src/ethernity/workflows/shared/`: shared workflow input, output, inspection, and reporting
-  types. The removed `src/ethernity/cli/` tree must not be recreated.
-- `src/ethernity/render/`: render interfaces, layout policy, design/style parsing, and backend
-  dispatch. Rendering behavior should be driven by typed inputs, geometry, and style capabilities,
-  not by ad-hoc style-name checks.
-- `src/ethernity/render/direct_pdf/`: direct PDF implementation details. Keep backend-specific
-  drawing behind the local surface/component abstractions.
-- `src/ethernity/formats/`, `src/ethernity/encoding/`, `src/ethernity/crypto/`,
-  `src/ethernity/extensions/`, and `src/ethernity/qr/`: format, recovery, crypto, extension,
-  and QR processing. Do not couple these modules to UI text or display layout.
-- `kit/`: browser recovery kit source and tests. Generated bundles are not source.
+Keep three layers under `src/ethernity/`. Dependencies point down. The two frontends never
+import each other. See `tests/unit/test_layer_dependencies.py` for the enforced boundaries.
 
-If a change needs behavior from another layer, add a clear typed boundary or
-reuse an existing service. Do not reach across layers with string parsing, duplicated rules, or
-"just this once" imports.
+```
+app/desk/ (Textual)         run/ (Click)
+             \             /
+              jobs/<job>/
+              jobs/shared/
+                   |
+        existing core, including render/
+```
+
+### Frontends
+
+- `app/desk/` owns screens, navigation, first setup, choices, confirmations, progress displays,
+  and every ending shown to a person. Keep the job request between key presses. Keep temporary
+  interaction state with the screen that needs it. The rest of `app/` starts or supports the desk.
+- Use Textual screens, widgets, reactive values, bindings, messages, workers and CSS. Avoid a
+  second state store, event bus, navigation or form framework. Do not add prompt-loop libraries.
+  Share widgets only after a second screen needs them.
+- In the desk, task screens live in `screens/` and the tabs of an opened backup in `panels/`.
+  Keep shared controls in `widgets/`, styles in `styles/` and the work from approval through
+  completion in `execution/`. Widgets and execution code do not import task screens or panels.
+  Derive the action bar and permission to proceed from the same facts. Never use a button or
+  its text as the source of readiness.
+- `app/desk/pictures/` draws facts supplied by the screen. Keep half-cell geometry in
+  `pictures/layout.py` independent of painting and animation. Pictures never decide readiness,
+  recovery or success.
+- `run/` owns flags, passphrase input, review tables, output and exit codes for `ethernity run`.
+  Use the command registry. Do not recreate `src/ethernity/cli/`.
+- Both frontends call the same job checks and execution function. Each builds only the
+  presentation it uses. Never parse display text to recover facts or copy business rules.
+
+### Jobs
+
+- Give each operation its own `jobs/<job>/` when needed. Start with one module and split only
+  for distinct responsibilities. Use ordinary functions. No universal task base class, job
+  registry, plugin system, or intermediate service layer.
+- Keep one typed request, one set of checks, one execution entry point and one result containing
+  facts read by callers. Do not mirror request fields in a frontend state, approval subclass or
+  workflow input. Keep tables, rows, button labels and next-step instructions in the frontend.
+- A preview may ask for checks or estimates. Execution must enforce the rules itself even when
+  called directly. Check once per execution and recheck mutable conditions where safety requires
+  it. Preserve overwrite consent, reviewed configuration, retries and publication safeguards.
+- Capture mutable inputs when ownership changes, such as handing work to a worker. Report
+  progress through one callback and use `core/execution_control.py` for cancellation. Preserve
+  the boundary after which saving cannot be cancelled.
+- Jobs never import `app`, `run`, Click, Rich or Textual. Use `jobs/shared/` for logic needed by
+  two jobs or both frontends. It never imports individual jobs. Apply saved defaults across
+  job requests in `jobs/defaults.py`. Keep single-job logic with that job.
+
+### Core and browser kit
+
+- Keep the core unchanged during frontend and job refactors. It owns formats, cryptography,
+  recovery primitives, encoding, QR, extensions, security, rendering and configuration. It
+  imports nothing above it. Printed document layout belongs to `render/`.
+- `kit/` contains the browser recovery kit source and tests. Printing the kit is a Python job.
+
+## Keeping it small
+
+- Measure Python lines across all affected production packages, including new files. Aim for
+  fewer responsibilities and a net reduction. Never trade clarity, safety or coverage for size.
+- Verify direct job checks, both frontends, failures, cancellation and outputs. Preserve recorded
+  CLI output and visual baselines. Use the verification matrix below and report omissions.
+- Name two production consumers before extracting shared code or introducing an abstraction.
+  Tests alone do not count. A protocol that keeps the core independent is a valid exception.
+- Avoid forwarding functions, unused values, speculative options and test-only parameters.
+  Use fixtures for test setup. A guard or fallback needs a reachable input and a test for it.
+- Fix defects at their source. When a consumer goes, remove the types, fields, events, options
+  and tests used only by it. Keep unrelated cleanup out of the change.
+- Never remove a core, publication or recovery check because it looks unreachable or untested.
+  Add a test or ask the owner.
 
 ## Stable coding conventions
 
@@ -86,6 +139,7 @@ reuse an existing service. Do not reach across layers with string parsing, dupli
 - Use blank lines for real phase boundaries such as normalize, validate, execute, and report.
 - Use `# fmt: off` / `# fmt: on` only for rare cases where structure cannot be improved.
 - Keep ASCII-only edits unless a file already uses Unicode or the change clearly requires it.
+- Use plain async tests with pytest-asyncio. Keep unit tests with their package under `tests/unit/`.
 - In tests, replace repeated `mock.patch(...)` stacks with fixtures, focused context managers, or
   shared test setup.
 
@@ -97,8 +151,11 @@ reuse an existing service. Do not reach across layers with string parsing, dupli
   work requires them.
 - Treat `build/`, `dist/`, `kit/dist/`, `kit/node_modules/`, cache directories, and egg-info
   directories as transient unless the user explicitly asks about them.
-- Golden fixtures and visual baselines have compatibility value. Regenerate them
-  through the relevant scripts/tests and explain why when behavior intentionally changes.
+- Golden fixtures, visual baselines and the recorded output of `ethernity run` have compatibility
+  value. Released format fixtures and the original designs are never regenerated. The recorded
+  output of `ethernity run` is edited by hand, as its test says. The rest is regenerated through
+  the relevant scripts/tests, only when the visible change is the purpose of the work, with the
+  reason given. Never refresh one to make an unrelated change pass.
 
 ## Change guidance
 
@@ -113,34 +170,26 @@ reuse an existing service. Do not reach across layers with string parsing, dupli
   branch; if so, update that entry instead.
 - Update implementation and tests in the same change. Include negative/error-path tests for parser,
   shard, recovery, or compatibility behavior.
+- A rule that these documents call mandatory is checked in the job or in the core, so that it
+  holds without either frontend.
 
 ### Rendering and layout
 
+- Drive rendering from typed inputs, geometry and style capabilities. Keep backend-specific
+  drawing behind the local surface and component abstractions in `render/direct_pdf/`.
 - Templates are JSON data. Keep document composition in the shared engine and add reusable
   layout features through its components and validated template settings. Do not add per-design
   Python builders or registration tables. See `docs/render_templates.md`.
 - `RenderInputs` must carry explicit `doc_type`. Do not infer document type from design names and
   do not smuggle behavior through `context["doc_type"]`.
-- Recovery documents must use typed `RenderInputs.recovery_meta`; do not infer recovery
-  behavior by parsing display `key_lines`.
-- Treat `key_lines` as display/fallback text only.
+- Recovery documents must use typed `RenderInputs.recovery_meta`; do not pass recovery
+  facts to the renderer as free-form display text.
 - Put style behavior toggles in style `capabilities`, parsed by
   `src/ethernity/render/design_style.py`.
 - Use `RenderInputs.layout_debug_json_path` for layout diagnostics. Diagnostics must not change
   render behavior.
 - Layout code should fail fast on impossible pagination or zero-capacity fallback pages rather than
   loop or silently degrade.
-
-### CLI, Textual app, and tasks
-
-- `ethernity` is the human Textual app. Do not reintroduce prompt-loop UI libraries such as
-  Questionary or prompt-toolkit.
-- Scriptable usage lives under `ethernity run ...`; use the command registry as the current command
-  list.
-- Keep Textual widgets focused on editing and presenting task state. Task validation, preview, and
-  execution belong in task/domain layers.
-- Do not duplicate user-facing behavior in both app and command code. Share task models and
-  services where possible.
 
 ### Browser kit
 
@@ -158,6 +207,9 @@ reuse an existing service. Do not reach across layers with string parsing, dupli
 
 ## Verification matrix
 
+Follow [the testing strategy](CONTRIBUTING.md#choose-what-to-test) when adding or retiring
+checks. Keep each risk covered at the boundary that can detect the failure.
+
 Choose the smallest verification set that proves the change. Prefer targeted tests during
 iteration. Before pushing Python changes, run the full local Python check below. A targeted
 selection or passing commit hook is not evidence that the full suite passed. Report the suites
@@ -173,10 +225,10 @@ actually run, including any omissions. UI text changes can affect task and integ
 - PDF rendering tests: `uv run pytest tests/rendering -v`
 - Integration tests: `uv run pytest tests/integration -v`
 - E2E tests: `uv run pytest tests/e2e -v`
-- Full local Python check, including integration, E2E, terminal visuals and both coverage gates:
+- Full local Python check, including integration, E2E, terminal visuals and the coverage gates:
   `uv run --locked --extra dev python -m tooling.check_tests`
 - Individual CI group: `uv run --locked --extra dev python -m tooling.check_tests core`
-  (also `rendering`, `ui-1`, `ui-2`, `e2e`, `visual`, `portability`).
+  (also `rendering`, `ui`, `e2e`, `visual`, `portability`).
 - CLI help: `uv run ethernity --help` and `uv run ethernity run --help`
 - Kit lint: run `npm run lint` from `kit/`
 - Kit format check: run `npm run format:check` from `kit/`

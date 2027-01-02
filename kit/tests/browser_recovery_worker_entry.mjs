@@ -4,10 +4,9 @@ import {
   serveRecoveryWorker,
 } from "../app/recovery_worker.js";
 import { collectedRecoveryDocuments } from "../app/frames_cipher.js";
-import { parseAutoPayload } from "../app/frames_parse.js";
+import { parsePages } from "../app/frames_parse.js";
 import { createInitialState } from "../app/state/initial.js";
 import { RecoveryError } from "../lib/errors.js";
-import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "../lib/bytes.js";
 import { gunzipBytesBounded } from "../lib/gzip.js";
 
@@ -49,25 +48,10 @@ async function run() {
     const options = { freshnessUnknownAcknowledged: true };
     for (const sample of cases) {
       const state = createInitialState();
-      parseAutoPayload(state, sample.payload);
+      parsePages(state, sample.payload);
       const documents = collectedRecoveryDocuments(state);
       const recover = (extra = {}) =>
         recoverInWorker(documents, sample.passphrase, { ...options, ...extra });
-
-      if (sample.expectedHashes) {
-        const result = await recover();
-        check(
-          result.files.length === Object.keys(sample.expectedHashes).length,
-          "Frozen backup file count",
-        );
-        for (const file of result.files) {
-          check(
-            bytesToHex(sha256(file.data)) === sample.expectedHashes[file.path],
-            "Frozen backup file bytes",
-          );
-        }
-        continue;
-      }
 
       await rejectsCode(recoverInWorker(documents, "wrong", options), "PASSPHRASE_AUTH_FAILED");
       const controller = new AbortController();

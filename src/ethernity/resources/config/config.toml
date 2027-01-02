@@ -7,7 +7,8 @@ size = "A4" # Supported sizes are listed by the application.
 [qr]
 error = "M"
 scale = 4
-border = 0
+# Quiet zone around each QR code, in modules. Codes on dark panels need it to scan.
+border = 4
 kind = "png"
 dark = "#000000"
 light = "#ffffffff"
@@ -65,6 +66,16 @@ quiet = false
 no_color = false
 no_animations = false
 show_internals = false
+# The colours of the app: ethernity, catppuccin, catppuccin-latte, gruvbox, nord, tokyo-night,
+# terminal (the colours of the terminal itself), or the name of a file in the folder "themes"
+# beside this one, without its ".toml".
+theme = "ethernity"
+# true: the background of the terminal shows behind the app.
+see_through = false
+
+[updates]
+# true: the app asks GitHub once a day whether a new version is out. "ethernity run" never does.
+check = false
 
 [debug]
 # Set to 0 to unset and fall back to the CLI default (1024).

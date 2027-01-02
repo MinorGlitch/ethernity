@@ -83,9 +83,8 @@ def _load_compact_template(directory: Path) -> Template:
     style = _load_style_for_dir(directory)
     layout = style.compact_layout
     assert layout is not None
-    path = directory / layout.source
-    if not path.is_file():
-        path = DESIGNS_RESOURCE_ROOT / "_shared" / layout.source
+    path = _design_or_shared_file(directory, layout.source)
+    data: object = None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
@@ -115,6 +114,8 @@ def _load_compact_template(directory: Path) -> Template:
             **{name: doc.model_dump() for name, doc in layout.documents.items()},
         }
         return Template.model_validate_json(json.dumps(data))
+    except ValidationError as exc:
+        raise ValueError(f"{path}: invalid compact layout: {_first_error(exc, data)}") from exc
     except (OSError, ValueError, TypeError) as exc:
         raise ValueError(f"{path}: invalid compact layout: {exc}") from exc
 
@@ -128,6 +129,7 @@ def _load_style_for_dir(design_dir: Path) -> DesignStyle:
         raw = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise ValueError(f"unable to read design style file: {path}") from exc
+    data: object = None
     try:
         data = json.loads(raw)
         if isinstance(data, dict) and "component_sources" in data:
@@ -135,13 +137,36 @@ def _load_style_for_dir(design_dir: Path) -> DesignStyle:
             data["template"]["components"] = imported | data["template"].get("components", {})
         return DesignStyle.model_validate_json(json.dumps(data))
     except ValidationError as exc:
-        error = exc.errors()[0]
-        field = ".".join(str(part) for part in error["loc"]) or "style"
-        raise ValueError(f"{path}: {field}: {error['msg']}") from exc
+        raise ValueError(f"{path}: {_first_error(exc, data)}") from exc
     except json.JSONDecodeError as exc:
         raise ValueError(f"{path}: Invalid JSON: {exc}") from exc
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ValueError(f"{path}: invalid component_sources: {exc}") from exc
+
+
+def _first_error(exc: ValidationError, data: object) -> str:
+    """Name the wrong setting and, inside an element, the key of that element."""
+    error = exc.errors()[0]
+    field = ".".join(str(part) for part in error["loc"]) or "style"
+    key = None
+    node = data
+    for part in error["loc"]:
+        # The location also holds the names of models, which are not in the data.
+        if isinstance(node, dict) and part in node:
+            node = node[part]
+        elif isinstance(node, list) and isinstance(part, int) and part < len(node):
+            node = node[part]
+        else:
+            continue
+        if isinstance(node, dict) and "kind" in node:
+            key = node.get("key", key)
+    element = f" (element {key!r})" if key is not None else ""
+    return f"{field}{element}: {error['msg']}"
+
+
+def _design_or_shared_file(directory: Path, name: str) -> Path:
+    path = directory / name
+    return path if path.is_file() else DESIGNS_RESOURCE_ROOT / "_shared" / name
 
 
 class ComponentLibrary(TemplateModel):
@@ -157,10 +182,12 @@ def _library_components(design_dir: Path, sources: object) -> dict[str, list[dic
     for source in sources:
         if not isinstance(source, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+\.json", source):
             raise ValueError("component_sources must contain JSON filenames")
-        path = design_dir / source
-        if not path.is_file():
-            path = DESIGNS_RESOURCE_ROOT / "_shared" / source
-        library = ComponentLibrary.model_validate_json(path.read_text(encoding="utf-8"))
+        path = _design_or_shared_file(design_dir, source)
+        raw = path.read_text(encoding="utf-8")
+        try:
+            library = ComponentLibrary.model_validate_json(raw)
+        except ValidationError as exc:
+            raise ValueError(f"{source}: {_first_error(exc, json.loads(raw))}") from exc
         imported.update(
             {
                 name: [element.model_dump() for element in elements]

@@ -11,11 +11,15 @@ from PyInstaller.utils.hooks import (
 )
 
 hiddenimports = (
-    ["textual.widgets._markdown_viewer", "textual.widgets._tab_pane", "textual.drivers.web_driver"]
+    ["textual.drivers.web_driver"]
+    # Textual imports each widget by a name it makes when the app first asks for it.
+    + collect_submodules("textual.widgets")
     + collect_submodules("rich._unicode_data")
     + collect_submodules("zxingcpp")
+    # PyCryptodome imports each curve by name when a key first needs it.
+    + collect_submodules("Crypto.PublicKey")
 )
-datas = collect_data_files("ethernity") + copy_metadata("ethernity-paper")
+datas = collect_data_files("ethernity") + copy_metadata("ethernity-backup")
 if sys.platform in {"darwin", "win32"}:
     hiddenimports += ["pystray._darwin" if sys.platform == "darwin" else "pystray._win32"]
 hiddenimports += ["ethernity.app.desktop_session"]
