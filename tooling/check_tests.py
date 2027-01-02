@@ -16,7 +16,7 @@ from pathlib import Path
 
 from coverage import Coverage, CoverageData, CoverageException
 
-from tooling.release_resources import REQUIRED_KIT_ENTRIES
+from tooling import release_resources
 
 if sys.platform != "win32":
     import fcntl
@@ -25,33 +25,30 @@ ROOT = Path(__file__).resolve().parents[1]
 # One file for all checkouts and worktrees of a user. Not in the temporary folder, which can
 # differ from one shell to the next.
 LOCK = Path.home() / ".cache/ethernity/check-tests.lock"
+OPENED = "tests/ui/desk/opened"
+UI_SUITES = ("ui-opened", "ui-other")
 SUITES = {
     "fast": ("tests/unit", "-m", "not slow"),
     "core": ("tests/unit", "tests/integration"),
     "rendering": ("tests/rendering",),
-    "ui": ("tests/ui",),
+    "ui-opened": (OPENED,),
+    "ui-other": ("tests/ui", f"--ignore={OPENED}"),
     "visual": ("tests/visual",),
     "e2e": ("tests/e2e",),
-    "portability": (
-        "tests/unit",
-        "tests/ui",
-        "tests/rendering",
-        "tests/integration",
-        "-m",
-        "portability",
-    ),
+    "portability": ("tests/unit", "tests/ui", "tests/integration", "-m", "portability"),
 }
 # UI tests mount a fresh app per case. Let idle workers take cases from busy files.
 # Keep shared PDF samples and E2E pairs using the same issued sheets on one worker.
 DISTRIBUTION = {
     "core": "worksteal",
     "rendering": "loadgroup",
-    "ui": "worksteal",
+    "ui-opened": "worksteal",
+    "ui-other": "worksteal",
     "visual": "load",
     "e2e": "loadgroup",
 }
-WORKER_LIMITS = {"core": 6, "rendering": 6, "ui": 6, "visual": 6, "e2e": 5, "portability": 2}
-COVERAGE_SUITES = ("core", "rendering", "ui")
+WORKER_LIMITS = {"fast": 4, "e2e": 5, "portability": 2}
+COVERAGE_SUITES = ("core", "rendering", *UI_SUITES)
 COVERAGE_GATES = {
     "src/ethernity/*": 85,
     "src/ethernity/app/desk/*": 85,
@@ -92,7 +89,7 @@ def run_module(module: str, *args: str, env: dict[str, str] | None = None) -> in
 
 
 def run_suite(suite: str, results: Path, *, coverage: bool = False) -> int:
-    workers = WORKER_LIMITS.get(suite, 4)
+    workers = WORKER_LIMITS.get(suite, 6)
     args = [
         *SUITES[suite],
         "-n",
@@ -105,10 +102,12 @@ def run_suite(suite: str, results: Path, *, coverage: bool = False) -> int:
     env = os.environ.copy()
     env.pop("COVERAGE_FILE", None)
     env.pop("PYTEST_ADDOPTS", None)
+    # Even a run without measurement supersedes the last result for that suite.
+    target = results / f".coverage.{suite}"
+    if suite in COVERAGE_SUITES:
+        target.unlink(missing_ok=True)
     if not coverage:
         return run_module("pytest", *args, env=env)
-    target = results / f".coverage.{suite}"
-    target.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(dir=results) as folder:
         fresh = Path(folder) / target.name
         env["COVERAGE_FILE"] = str(fresh)
@@ -171,12 +170,22 @@ def check_gates(combined: Coverage, results: Path) -> int:
 def check_setup() -> bool:
     """Do not call a run complete if optional local tools would silently skip checks."""
     missing = [tool for tool in ("node", "pdftoppm", "pdfinfo") if shutil.which(tool) is None]
-    paths = [ROOT / "kit/node_modules"]
-    paths.extend(ROOT / "src/ethernity" / entry for entry in sorted(REQUIRED_KIT_ENTRIES))
-    missing.extend(str(path.relative_to(ROOT)) for path in paths if not path.exists())
+    if not (ROOT / "kit/node_modules").is_dir():
+        missing.append("kit/node_modules")
+    try:
+        release_resources.require_kit_bundles(
+            ROOT / "src/ethernity" / release_resources.KIT_RESOURCE_PATH
+        )
+    except ValueError as exc:
+        missing.append(str(exc))
+    for name in sorted(release_resources.REQUIRED_KIT_NAMES):
+        if name.endswith(".bundle.html"):
+            packed = ROOT / "kit/dist" / name.replace(".html", ".packed.html")
+            if not packed.is_file() or not packed.stat().st_size:
+                missing.append(str(packed.relative_to(ROOT)))
     if missing:
         print(
-            f"Missing test prerequisites: {', '.join(missing)}. See CONTRIBUTING.md.",
+            f"Missing or invalid test prerequisites: {', '.join(missing)}. See CONTRIBUTING.md.",
             file=sys.stderr,
         )
     return not missing
@@ -202,20 +211,25 @@ def run_all(results: Path) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", nargs="?", default="all", choices=("all", *SUITES, "coverage"))
+    parser.add_argument(
+        "suite", nargs="?", default="all", choices=("all", "ui", *SUITES, "coverage")
+    )
     parser.add_argument("--coverage", action="store_true", help="Collect coverage for one CI group")
     parser.add_argument("--results-dir", type=Path, default=ROOT / "test-results")
     args = parser.parse_args(argv)
-    if args.coverage and args.suite not in COVERAGE_SUITES:
+    if args.coverage and args.suite not in (*COVERAGE_SUITES, "ui"):
         parser.error("--coverage is only for core, rendering and ui; all includes it")
     results = args.results_dir.resolve()
     results.mkdir(parents=True, exist_ok=True)
-    if args.suite == "coverage":
-        return check_coverage(results)
     with one_run_at_a_time(args.suite):
+        if args.suite == "coverage":
+            return check_coverage(results)
         if args.suite == "all":
             return run_all(results)
         print(f"Partial check: {args.suite} only. Run without a suite name for the full check.")
+        if args.suite == "ui":
+            outcomes = [run_suite(suite, results, coverage=args.coverage) for suite in UI_SUITES]
+            return int(any(outcomes))
         return run_suite(args.suite, results, coverage=args.coverage)
 
 

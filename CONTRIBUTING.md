@@ -111,6 +111,10 @@ uv run --locked --extra dev python -m tooling.check_tests core
 uv run --locked --extra dev python -m tooling.check_tests ui
 ```
 
+The `ui` command runs two disjoint groups, `ui-opened` for opened-backup journeys and
+`ui-other` for the rest of `tests/ui`. CI runs the groups in parallel. The full check requires
+fresh branch data from both groups, Core and Rendering before combining coverage.
+
 On macOS and Linux only one run of this command is at work at a time, across all checkouts and
 worktrees of a user: a second one says which run it waits for and starts when that one ends. Direct
 `pytest` commands do not wait, so keep them small while a check is running.

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from coverage import CoverageData
-from tooling import check_tests
+from tooling import check_tests, release_resources
 
 
 @pytest.fixture(autouse=True)
@@ -49,14 +49,17 @@ def test_default_includes_every_suite_and_ignores_shell_filters(
         "tests/unit",
         "tests/integration",
         "tests/ui",
+        "tests/ui/desk/opened",
         "tests/rendering",
         "tests/e2e",
         "tests/visual",
     }
-    assert sum("tests/ui" in cmd for cmd, _ in pytest_runs) == 1
+    [other] = [cmd for cmd, _ in pytest_runs if "tests/ui" in cmd]
+    assert "--ignore=tests/ui/desk/opened" in other
+    assert sum("tests/ui/desk/opened" in cmd for cmd, _ in pytest_runs) == 1
     assert {
         Path(env["COVERAGE_FILE"]).name for _, env in pytest_runs if "COVERAGE_FILE" in env
-    } == {".coverage.core", ".coverage.rendering", ".coverage.ui"}
+    } == {".coverage.core", ".coverage.rendering", ".coverage.ui-opened", ".coverage.ui-other"}
     assert all("PYTEST_ADDOPTS" not in env for _, env in pytest_runs)
     output = capsys.readouterr().out
     assert "branches 2/2" in output
@@ -64,7 +67,10 @@ def test_default_includes_every_suite_and_ignores_shell_filters(
 
 
 def test_core_selection_includes_integration_and_identifies_partial_run(commands, tmp_path, capsys):
+    previous = tmp_path / ".coverage.core"
+    previous.touch()
     assert check_tests.main(["core", "--results-dir", str(tmp_path)]) == 0
+    assert not previous.exists()
     assert len(commands) == 1
     command, _ = commands[0]
     assert "tests/unit" in command and "tests/integration" in command
@@ -116,7 +122,7 @@ def test_each_branch_gate_ignores_stale_data_and_preserves_its_inputs(
         assert check_tests.check_coverage(tmp_path) == 1
         assert "branches 1/2 (50.00%), overall 87.50%" in capsys.readouterr().out
         assert inputs() == original
-    (tmp_path / ".coverage.stale").replace(tmp_path / ".coverage.ui")
+    (tmp_path / ".coverage.stale").replace(tmp_path / ".coverage.ui-other")
     assert check_tests.check_coverage(tmp_path) == 0
     assert "branches 2/2" in capsys.readouterr().out
 
@@ -127,20 +133,26 @@ def test_failed_gate_fails_the_whole_run(commands, monkeypatch, tmp_path):
     assert any("tests/visual" in cmd for cmd, _ in commands)
 
 
-def test_incomplete_coverage_cannot_pass_using_previous_combined_data(commands, tmp_path, capsys):
+def test_failed_unmeasured_run_invalidates_standalone_coverage(
+    commands, tmp_path, monkeypatch, capsys
+):
+    for suite in check_tests.COVERAGE_SUITES:
+        assert check_tests.run_suite(suite, tmp_path, coverage=True) == 0
     (tmp_path / ".coverage").touch()
-    for suite in ("core", "rendering"):
-        (tmp_path / f".coverage.{suite}").touch()
+    commands.clear()
+    with monkeypatch.context() as patch:
+        patch.setattr(check_tests, "run_module", lambda *args, **kwargs: 1)
+        assert check_tests.main(["ui", "--results-dir", str(tmp_path)]) == 1
     assert check_tests.main(["coverage", "--results-dir", str(tmp_path)]) == 1
     assert not commands
-    assert "missing .coverage.ui" in capsys.readouterr().err
+    assert "missing .coverage.ui-opened, .coverage.ui-other" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("problem", ["corrupt", "lines", "empty", "no-arcs"])
 def test_each_suite_must_supply_readable_branch_data(commands, tmp_path, capsys, problem):
-    for suite in ("core", "rendering"):
+    for suite in ("core", "rendering", "ui-opened"):
         assert check_tests.run_suite(suite, tmp_path, coverage=True) == 0
-    ui = tmp_path / ".coverage.ui"
+    ui = tmp_path / ".coverage.ui-other"
     if problem == "corrupt":
         ui.write_bytes(b"broken")
     elif problem == "empty":
@@ -154,14 +166,14 @@ def test_each_suite_must_supply_readable_branch_data(commands, tmp_path, capsys,
             data.touch_file("example.py")
         data.write()
     assert check_tests.check_coverage(tmp_path) == 1
-    assert ".coverage.ui" in capsys.readouterr().err
+    assert ".coverage.ui-other" in capsys.readouterr().err
 
 
 def test_old_data_cannot_supply_a_missing_result(commands, tmp_path, monkeypatch):
-    assert check_tests.run_suite("ui", tmp_path, coverage=True) == 0
+    assert check_tests.run_suite("ui-other", tmp_path, coverage=True) == 0
     monkeypatch.setattr(check_tests, "run_module", lambda *args, **kwargs: 0)
-    assert check_tests.run_suite("ui", tmp_path, coverage=True) == 1
-    assert not (tmp_path / ".coverage.ui").exists()
+    assert check_tests.run_suite("ui-other", tmp_path, coverage=True) == 1
+    assert not (tmp_path / ".coverage.ui-other").exists()
 
 
 def test_full_check_stops_if_prerequisites_are_missing(commands, monkeypatch, tmp_path):
@@ -170,20 +182,35 @@ def test_full_check_stops_if_prerequisites_are_missing(commands, monkeypatch, tm
     assert not commands
 
 
-def test_setup_requires_generated_bundles_and_tools_that_tests_would_skip(monkeypatch, tmp_path):
+def test_setup_requires_generated_bundles_packed_references_and_tools(
+    monkeypatch, tmp_path, capsys
+):
     monkeypatch.setattr(check_tests, "ROOT", tmp_path)
     monkeypatch.setattr(check_tests.shutil, "which", lambda tool: f"/tools/{tool}")
+    bundles = tmp_path / "src/ethernity/resources/kit"
+    bundles.mkdir(parents=True)
+    (bundles / "recovery_kit.bundle.html").touch()
+    references = tmp_path / "kit/dist"
+    references.mkdir(parents=True)
+    lean = references / "recovery_kit.bundle.packed.html"
+    scanner = references / "recovery_kit.scanner.bundle.packed.html"
+    lean.touch()
     assert not check_tests.check_setup()
-    (tmp_path / "kit/node_modules").mkdir(parents=True)
-    for entry in check_tests.REQUIRED_KIT_ENTRIES:
-        path = tmp_path / "src/ethernity" / entry
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.touch()
+    message = capsys.readouterr().err
+    assert "kit/node_modules" in message and "kit bundle too small" in message
+    assert lean.name in message and scanner.name in message
+
+    (tmp_path / "kit/node_modules").mkdir()
+    for name in release_resources.REQUIRED_KIT_NAMES:
+        (bundles / name).write_bytes(b"x" * release_resources.MIN_BUNDLE_BYTES)
+    lean.write_text("lean")
+    scanner.write_text("scanner")
     assert check_tests.check_setup()
     monkeypatch.setattr(
         check_tests.shutil, "which", lambda tool: None if tool == "node" else f"/tools/{tool}"
     )
     assert not check_tests.check_setup()
+    assert "node" in capsys.readouterr().err
 
 
 def test_snapshot_tests_cannot_contribute_to_coverage(commands, tmp_path):

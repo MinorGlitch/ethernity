@@ -195,7 +195,7 @@ jobs:
       matrix:
         # Full cross-platform runs on master, release candidates and scheduled checks.
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
-        suite: [core, rendering, ui]
+        suite: [core, rendering, ui-opened, ui-other]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -262,20 +262,11 @@ jobs:
         uses: ./.github/actions/setup-python
         with:
           python-version: "3.14"
-      - name: Download core coverage
+      - name: Download branch coverage from each Linux suite
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: python-coverage-core
-          path: coverage-data
-      - name: Download UI coverage
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: python-coverage-ui
-          path: coverage-data
-      - name: Download rendering coverage
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: python-coverage-rendering
+          pattern: python-coverage-*
+          merge-multiple: true
           path: coverage-data
       - name: Combine coverage and enforce all coverage gates without rerunning tests
         run: uv run python -m tooling.check_tests coverage --results-dir coverage-data
