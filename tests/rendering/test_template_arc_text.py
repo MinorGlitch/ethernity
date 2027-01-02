@@ -91,9 +91,9 @@ def test_impossible_arc_is_rejected_when_the_design_loads(tmp_path, element, mes
 @pytest.mark.parametrize(
     ("direction", "side", "at"),
     (
-        *((*line, 15) for line in LINES),
         ("clockwise", "outside", -90),
-        ("clockwise", "outside", 90),
+        ("counterclockwise", "outside", 90),
+        ("clockwise", "inside", 15),
     ),
 )
 def test_glyphs_stand_on_the_circle_along_its_tangent(tmp_path, direction, side, at):
@@ -148,8 +148,7 @@ def test_text_starts_or_ends_at_its_place_on_the_arc(tmp_path, direction):
 @pytest.mark.parametrize(
     ("direction", "side", "style"),
     (
-        *((*line, "label") for line in LINES),
-        ("clockwise", "outside", "numeral"),
+        ("clockwise", "inside", "label"),
         ("counterclockwise", "outside", "numeral"),
     ),
 )
@@ -159,6 +158,7 @@ def test_reported_ink_covers_every_painted_pixel(tmp_path, direction, side, styl
     text, code = result.layout_report.pages[0].components
     assert len(text.ink_regions) == 6
     assert ink_outside(inputs.output_path, (*text.ink_regions, code.rect)) is None
+    assert ink_outside(inputs.output_path, (*text.ink_regions[1:], code.rect)) is not None
     lefts, tops, rights, bottoms = zip(*map(edges, text.ink_regions), strict=True)
     assert edges(text.used_rect) == pytest.approx(
         (min(lefts), min(tops), max(rights), max(bottoms))
@@ -218,10 +218,12 @@ def test_code_and_text_may_stand_inside_a_ring_of_text(tmp_path):
         arc={"radius": 45},
     )
     code = QR | {"box": [75, 215, 50, 50]}
-    inputs, result = render_elements(tmp_path, ring, code)
+    note = {"key": "note", "kind": "text", "box": [90, 205, 20, 8], "text": "Safe", "style": "body"}
+    inputs, result = render_elements(tmp_path, ring, note, code)
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="external")
     names = [check.constraint_id for check in result.layout_report.pages[0].separation_constraints]
     assert "p1-seal beside p1-code" in names
+    assert "p1-seal beside p1-note" in names
 
 
 def test_empty_value_on_an_arc_prints_nothing(tmp_path):

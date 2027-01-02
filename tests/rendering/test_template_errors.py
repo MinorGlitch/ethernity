@@ -10,6 +10,8 @@ from ethernity.render.design_style import load_design_style, load_page_template
 from tests.support.documents import QR, plan_elements
 from tests.support.samples import A5
 
+pytestmark = pytest.mark.usefixtures("reuse_qr_images")
+
 TITLE = {"key": "title", "kind": "text", "box": [10, 10, 50, 8], "text": "x", "style": "body"}
 
 
@@ -69,28 +71,20 @@ def test_text_without_a_value_in_the_document_names_the_element_and_the_binding(
         plan_elements(tmp_path, {**TITLE, "text": "Sheet {sheet_number}"}, QR)
 
 
-BINDINGS_THAT_CANNOT_BE_PRINTED = (
-    "{doc_id",
-    "{}",
-    "{doc_id:02d}",
-    "{doc_id!z}",
-    "{doc_id.missing}",
-    "{doc_id[999]}",
-    "{shard_index[0]}",
-)
-
-
 @pytest.mark.parametrize(
     ("form", "binding"),
     (
-        *(("plain", binding) for binding in BINDINGS_THAT_CANNOT_BE_PRINTED),
-        *((form, "{doc_id") for form in ("turned", "arc", "runs")),
+        ("plain", "{doc_id"),
+        ("plain", "{doc_id.missing}"),
+        ("plain", "{doc_id[999]}"),
+        ("plain", "{shard_index[0]}"),
+        ("arc", "{doc_id"),
+        ("runs", "{doc_id"),
     ),
 )
 def test_malformed_binding_names_the_element_and_its_text(tmp_path, form, binding):
     content = {
         "plain": {"text": binding},
-        "turned": {"text": binding, "angle": 90},
         "arc": {"text": binding, "arc": {"center": [25, 4], "radius": 20}},
         "runs": {"text": "", "runs": [{"text": "No. "}, {"text": binding}]},
     }[form]

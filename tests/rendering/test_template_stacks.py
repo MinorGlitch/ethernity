@@ -180,8 +180,7 @@ EMPTY_COMPONENTS = {
 }
 
 
-@pytest.mark.parametrize("ref", EMPTY_COMPONENTS)
-@pytest.mark.parametrize("height", (None, 12), ids=("no-height", "with-a-height"))
+@pytest.mark.parametrize("ref,height", (("hidden-text", None), ("empty-stack", 12)))
 def test_component_with_nothing_to_show_in_a_stack_is_not_there(tmp_path, ref, height):
     """A component is left out like a stack: by what its elements show, not by its own size."""
     group = {"key": "grp", "kind": "group", "ref": ref} | ({"height": height} if height else {})

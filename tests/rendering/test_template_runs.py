@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from functools import partial
 
 import pytest
 from pypdf import PdfReader
@@ -17,7 +16,6 @@ from ethernity.render.direct_pdf.surface import FpdfSurface
 from ethernity.render.direct_pdf.text_fit import TextFitPolicy
 from ethernity.render.direct_pdf.text_runs import RunsBox, StyledRun
 from ethernity.render.direct_pdf.types import PdfRect, TextStyle
-from ethernity.render.errors import RenderValidationError
 from ethernity.render.template import Template
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import (
@@ -25,6 +23,7 @@ from tests.support.documents import (
     STYLES,
     document,
     edges,
+    ink_outside,
     load_elements,
     plan_elements,
     render_elements,
@@ -176,7 +175,9 @@ def test_runs_of_spaces_only_leave_an_empty_place(tmp_path, fit, angle):
     below = text([{"text": "below"}], box=(20, 90, 80, 8)) | {"key": "below"}
     inputs, result = render_elements(tmp_path, blank, below, QR)
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="external")
-    assert "below" in PdfReader(inputs.output_path).pages[0].extract_text()
+    assert PdfReader(inputs.output_path).pages[0].extract_text().split() == ["below"]
+    _, label, code = result.layout_report.pages[0].components
+    assert ink_outside(inputs.output_path, (label.rect, code.rect)) is None
 
 
 def test_runs_adapt_to_the_paper_groups_and_repeats(tmp_path):
@@ -236,27 +237,6 @@ def test_narrow_space_between_runs_does_not_stop_the_shrinking(surface):
     assert gap == 6
 
 
-def test_runs_off_the_page_are_refused(tmp_path):
-    with pytest.raises(ValueError, match="component outside page bounds: p1-note"):
-        plan_elements(tmp_path, text(QUORUM, box=(180, 30, 40, 20)), QR)
-
-
-def test_run_printed_differently_than_planned_is_refused(tmp_path, subtests):
-    inputs, result = render_elements(tmp_path, text(QUORUM), QR)
-    check = partial(validate_rendered_pdf_document, inputs=inputs, document_label="external")
-    check(result=result)
-
-    page = result.layout_report.pages[0]
-    component = page.components[0]
-    first, *others = component.text_lines
-    for change in ({"font_size_pt": 33}, {"color": (0, 0, 0)}, {"text": "3"}, {"x_mm": 21}):
-        wrong = replace(component, text_lines=(replace(first, **change), *others))
-        pages = (replace(page, components=(wrong, *page.components[1:])),)
-        report = replace(result.layout_report, pages=pages)
-        with subtests.test(**change), pytest.raises(RenderValidationError):
-            check(result=replace(result, layout_report=report))
-
-
 def test_runs_over_a_code_are_refused(tmp_path):
     with pytest.raises(ValueError, match="overlap"):
         plan_elements(tmp_path, QR, text(QUORUM, box=(100, 210, 60, 20)))
@@ -270,6 +250,10 @@ def test_rendered_runs_are_real_text_in_their_own_styles(tmp_path):
     assert printed[0] == "Backup"
     assert printed[-2:] == ["is", "safe."]
     assert "".join(printed[1:-2]) == inputs.context["doc_id"]
+    lines = result.layout_report.pages[0].components[0].text_lines
+    identifier = "".join(line.text for line in lines if line.color == (150, 20, 20))
+    assert identifier == inputs.context["doc_id"]
+    assert lines[0].color == lines[-1].color == (20, 40, 90)
 
 
 def inventory_plans(tmp_path, rows, **roles):

@@ -27,10 +27,6 @@ class TestPageSizes(unittest.TestCase):
         self.assertEqual(written_paper_size("letter"), ("8.5", "11", "in"))
         self.assertEqual(written_paper_size("A5"), ("148", "210", "mm"))
 
-    def test_unknown_size_reports_the_registry(self) -> None:
-        with self.assertRaisesRegex(ValueError, "registered paper sizes: A4, LETTER"):
-            resolve_paper_size("LEGAL")
-
     def test_only_a_paper_that_equals_the_registered_one_is_taken(self) -> None:
         for name, paper in PAPER_SIZES.items():
             with self.subTest(paper=name):

@@ -37,7 +37,9 @@ def test_partial_rows_span_their_container_and_center_vertically():
     first, _, last, lower_left, lower_right = grid.item_rects(5)
     assert first.x_mm == lower_left.x_mm == 10
     assert last.right_mm == lower_right.right_mm == 190
-    assert first.y_mm > 20 and lower_right.bottom_mm < 240
+    assert first.y_mm - 20 == 240 - lower_right.bottom_mm == 58
+    # Reserving the two empty rows keeps the first row in its full-page position.
+    assert grid.item_rects(5, reserve_all_rows=True)[0].y_mm == 24
 
 
 def test_grid_refuses_more_items_than_fit():
@@ -61,6 +63,9 @@ def test_grid_capacity_fits_without_overlap_in_arbitrary_containers(width, heigh
         vertical_distribution="space_between",
     )
     grid = resolve_grid(room, policy)
+    # Another minimum-sized item and its gap cannot fit along either axis.
+    assert (grid.columns + 1) * 40 + grid.columns * 2 > width
+    assert (grid.rows + 1) * 40 + grid.rows * 2 > height
     rects = grid.item_rects(grid.capacity, reserve_all_rows=True)
     assert len(rects) == grid.columns * grid.rows
     # Every row is separated from the one above, and every item from its left neighbour.

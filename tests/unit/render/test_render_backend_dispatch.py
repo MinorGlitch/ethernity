@@ -81,10 +81,14 @@ def test_unregistered_paper_cannot_enter_the_renderer(tmp_path, subtests):
 
 
 def test_printing_and_planning_enforce_the_design_minimum(tmp_path, subtests):
+    # The sample-design suite prints both supported sizes.
+    with pytest.raises(
+        ValueError, match="outside the supported dimensions: design='seal'.*page=A5"
+    ):
+        render_frames_to_pdf(document(tmp_path, SEAL, "main", paper=A5))
     for paper in (A5, A4, LETTER):
         inputs = document(tmp_path, SEAL, "main", paper=paper)
         for action, args in (
-            (render_frames_to_pdf, (inputs,)),
             (plan_document_summary, (inputs,)),
             (plan_qr_pages, (SEAL, paper, "main")),
             (plan_page_elements, (SEAL, paper, "main")),

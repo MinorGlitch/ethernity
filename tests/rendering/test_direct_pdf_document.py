@@ -22,7 +22,9 @@ def test_cancel_before_saving_preserves_the_previous_pdf(tmp_path):
     events = []
     render_frames_to_pdf(replace(inputs, on_page=lambda *event: events.append(event)))
     assert events == [("kit_index", 0, 1), ("kit_index", 1, 1)]
-    assert len(PdfReader(inputs.output_path).pages) == 1
+    saved = PdfReader(inputs.output_path)
+    assert len(saved.pages) == 1
+    assert saved.metadata.creation_date == datetime(2026, 7, 6, 12, tzinfo=UTC)
     original = inputs.output_path.read_bytes()
 
     def cancel(kind, page, total):
@@ -50,7 +52,6 @@ def test_failed_paint_preserves_existing_output(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     ("created", "expected"),
     (
-        ("2026-07-06 12:00 UTC", datetime(2026, 7, 6, 12, tzinfo=UTC)),
         (date(2026, 7, 6), datetime(2026, 7, 6, tzinfo=UTC)),
         (
             datetime(2026, 7, 6, 14, tzinfo=timezone(timedelta(hours=2))),

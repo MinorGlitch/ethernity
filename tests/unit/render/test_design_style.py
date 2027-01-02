@@ -268,8 +268,11 @@ def test_compact_layout_can_reuse_base_components_and_override_them(tmp_path):
     # A second design supplies an explicit compact replacement for the same component.
     other = tmp_path / "override"
     other.mkdir()
-    card[0]["fill"] = "#abcdef"
-    _compact_style(other, source={**source, "components": {"shared-card": card}})
+    override = [{**card[0], "fill": "#abcdef"}]
+    (other / "style.json").write_text(json.dumps(data))
+    (other / "small.json").write_text(
+        json.dumps({**source, "components": {"shared-card": override}})
+    )
     assert (
         load_page_template(other, resolve_paper_size("A5")).components["shared-card"][0].fill
         == "#abcdef"
@@ -277,23 +280,36 @@ def test_compact_layout_can_reuse_base_components_and_override_them(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "overrides,source,error",
+    "overrides,source,filename,error",
     (
-        ({}, None, "small.json"),
-        ({"source": "../small.json"}, None, "source"),
-        ({"below_width_mm": 0}, None, "below_width_mm"),
-        ({"styles": {"body": {"source": "missing"}}}, _template(), "unknown style source"),
-        ({"styles": {"body": {"source": "body", "size_pt": 3}}}, _template(), "size_pt"),
-        ({}, {**_template(), "reference_size": [0, 210]}, "reference_size"),
-        ({}, {**_template(), "unknown": True}, "unknown"),
-        ({}, {**_template(), "components": []}, "invalid compact layout"),
-        ({}, [], "layout must be an object"),
+        ({}, None, "small.json", "invalid compact layout"),
+        ({"source": "../small.json"}, None, "style.json", "source"),
+        ({"below_width_mm": 0}, None, "style.json", "below_width_mm"),
+        (
+            {"styles": {"body": {"source": "missing"}}},
+            _template(),
+            "small.json",
+            "unknown style source",
+        ),
+        (
+            {"styles": {"body": {"source": "body", "size_pt": 3}}},
+            _template(),
+            "style.json",
+            "size_pt",
+        ),
+        ({}, {**_template(), "reference_size": [0, 210]}, "small.json", "reference_size"),
+        ({}, {**_template(), "unknown": True}, "small.json", "unknown"),
+        ({}, {**_template(), "components": []}, "small.json", "invalid compact layout"),
+        ({}, [], "small.json", "layout must be an object"),
     ),
 )
-def test_invalid_compact_layout_fails_with_a_source_location(tmp_path, overrides, source, error):
+def test_invalid_compact_layout_fails_with_a_source_location(
+    tmp_path, overrides, source, filename, error
+):
     _compact_style(tmp_path, overrides=overrides, source=source)
-    with pytest.raises(ValueError, match=error):
+    with pytest.raises(ValueError, match=error) as caught:
         load_page_template(tmp_path, resolve_paper_size("A5"))
+    assert f"{filename}:" in str(caught.value)
 
 
 @pytest.mark.parametrize("target", ("missing", "alias"))

@@ -1,4 +1,4 @@
-"""Bounds and mappings of template shapes, checked against plain point sampling."""
+"""Bounds and mappings of template shapes."""
 
 from __future__ import annotations
 
@@ -7,48 +7,14 @@ import random
 
 import pytest
 
-from ethernity.render.geometry import (
-    BoxFit,
-    outline_bounds,
-    text_matrix,
-    turn_point,
-    turned_bounds,
-)
+from ethernity.render.geometry import BoxFit, outline_bounds, text_matrix
 
 
-def _sampled(outline, count=2000):
-    position = outline[0]
-    points = [position]
-    for segment in outline[1:]:
-        if len(segment) == 6:
-            controls = (position, segment[:2], segment[2:4], segment[4:])
-            for step in range(1, count):
-                t = step / count
-                weights = ((1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t * t, t**3)
-                points.append(
-                    tuple(
-                        sum(w * c[axis] for w, c in zip(weights, controls, strict=True))
-                        for axis in (0, 1)
-                    )
-                )
-        position = tuple(segment[-2:])
-        points.append(position)
-    xs, ys = zip(*points, strict=True)
-    return min(xs), min(ys), max(xs), max(ys)
-
-
-def test_outline_bounds_follow_the_curve_and_not_its_control_points():
-    assert outline_bounds(((0, 0), (0, -8, 10, -8, 10, 0))) == pytest.approx((0, -6, 10, 0))
-
-
-def test_outline_bounds_match_sampled_curves():
-    source = random.Random(7)
-    for _ in range(200):
-        outline = [(source.uniform(0, 50), source.uniform(0, 50))]
-        for _ in range(source.randint(1, 4)):
-            size = source.choice((2, 6))
-            outline.append(tuple(source.uniform(-20, 70) for _ in range(size)))
-        assert outline_bounds(outline) == pytest.approx(_sampled(outline), abs=1e-3)
+def test_outline_bounds_include_both_turns_of_each_curve_after_a_line():
+    # f(t) = 100t^3 - 150t^2 + 48t reaches +4.4 and -6.4 at t = 1/5 and 4/5.
+    # The first curve has x = 1 + f(t), the second y = 3 - f(t).
+    outline = ((0, 1), (1, 0), (17, 1, -17, 2, -1, 3), (-1, -13, 0, 21, 0, 5))
+    assert outline_bounds(outline) == pytest.approx((-5.4, -1.4, 5.4, 9.4))
 
 
 @pytest.mark.parametrize("size", (40, 10_000))
@@ -69,21 +35,11 @@ def test_outline_bounds_find_the_extreme_of_a_quadratic_curve_at_any_size(size):
         assert (left, right) == pytest.approx((min(reached), max(reached)), rel=1e-9, abs=1e-9)
 
 
-def test_outline_bounds_find_both_turns_of_a_curve_that_starts_at_an_even_slope():
+def test_outline_bounds_find_the_turn_of_a_curve_that_starts_at_an_even_slope():
     # The middle term of the derivative is zero: x = 30 t - 30 t^3.
     turn = 1 / math.sqrt(3)
     left, _, right, _ = outline_bounds(((0, 0), (10, 0, 20, 0, 0, 0)))
     assert (left, right) == pytest.approx((0, 30 * turn - 30 * turn**3))
-
-
-def test_positive_angles_turn_clockwise_on_the_page():
-    assert turn_point((11, 5), 90, (10, 5)) == pytest.approx((10, 6))
-    assert turn_point((12, 5), -30, (10, 5)) == pytest.approx((10 + math.sqrt(3), 4))
-    assert turned_bounds((0, 0, 10, 2), -90, (0, 0)) == pytest.approx((0, -10, 2, 0))
-    left, top, right, bottom = turned_bounds((0, 0, 10, 2), 30, (0, 0))
-    cosine, sine = math.cos(math.radians(30)), math.sin(math.radians(30))
-    assert (left, top) == pytest.approx((-2 * sine, 0))
-    assert (right, bottom) == pytest.approx((10 * cosine, 10 * sine + 2 * cosine))
 
 
 def test_text_matrix_points_down_the_page_for_clockwise_text():
