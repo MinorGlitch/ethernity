@@ -176,11 +176,14 @@ async def test_a_dialog_that_closes_itself_while_too_small_leaves_the_message() 
         await opened.type("lost")
 
         await opened.resize(120, 36)
-        await opened.until(lambda: not opened.sees("The dialog"), "the dialog to close")
+        await opened.until(
+            lambda: bool(answers) and not opened.sees("The dialog"),
+            "the dialog to return its answer",
+        )
         assert opened.sees("The form")
         await opened.type("!")
         assert form.second.value == "kept!"
-        assert answers == ["done"]
+    assert answers == ["done"]
 
 
 async def test_a_dialog_that_closes_itself_below_another_leaves_the_other_open() -> None:
@@ -203,10 +206,13 @@ async def test_a_dialog_that_closes_itself_below_another_leaves_the_other_open()
         assert answers == []
 
         next_one.dismiss()
-        await opened.until(lambda: not opened.sees("The dialog"), "all dialogs to close")
-        assert answers == ["first"]
+        # Textual queues the answer separately from removing the dialog.
+        await opened.until(
+            lambda: bool(answers) and not opened.sees("The dialog"), "the lower dialog's answer"
+        )
         await opened.type("!")
         assert opened.sees("kept!")
+    assert answers == ["first"]
 
 
 async def test_a_full_screen_that_closes_itself_while_too_small_leaves_the_message() -> None:
