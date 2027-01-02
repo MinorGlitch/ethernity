@@ -27,7 +27,11 @@ def _settings(
                 await settings.light(light)
                 await settings.press(*then)
                 await settings.wait_to_see(wait)
-                return await scene.capture(settings.desk)
+                images = await scene.capture(settings.desk)
+                if scene.then:
+                    await settings.light("Put everything back")
+                    images += await scene.capture(settings.desk)
+                return images
 
     return take
 
@@ -49,8 +53,7 @@ SCENES = [
         "settings-density",
         _settings(light="QR code density", style='"maritime"', chunk_size="1024"),
     ),
-    Scene("settings-rare", _settings(light="Compression", **_CHANGED)),
-    Scene("settings-end", _settings(light="Put everything back", **_CHANGED)),
+    Scene("settings-rare", _settings(light="Compression", **_CHANGED), then=("settings-end",)),
     Scene(
         "settings-number",
         _settings(light="QR code density", then=("enter", "0", "enter"), wait="not such a"),

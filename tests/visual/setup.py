@@ -206,7 +206,12 @@ async def pictured_run(
                 run.run.prepare(job(state).plan.documents, needed=2)
             await run.wait_for_look()
             await run.desk.until(lambda: bool(run.papers), "the papers")
-            yield run
+            try:
+                yield run
+            finally:
+                # A picture of work in progress needs no output PDFs during teardown.
+                if run.host.busy:
+                    run.host.request_cancel()
 
 
 # All pictures together

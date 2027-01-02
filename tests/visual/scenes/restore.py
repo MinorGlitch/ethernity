@@ -80,16 +80,10 @@ async def _all_written(scene: Scene) -> list[str]:
     async with pictured_restore(scene.size) as desk:
         await desk.start()
         await desk.write_all()
-        return await scene.capture(desk.desk, at_work=["run"])
-
-
-async def _stopped(scene: Scene) -> list[str]:
-    async with pictured_restore(scene.size) as desk:
-        await desk.start()
-        await desk.write_all()
+        images = await scene.capture(desk.desk, at_work=["run"])
         await desk.press("escape")
         await desk.end("Stopped", "Nothing was saved")
-        return await scene.capture(desk.desk)
+        return images + await scene.capture(desk.desk)
 
 
 async def _many_done(scene: Scene) -> list[str]:
@@ -149,9 +143,8 @@ SCENES = [
     Scene("options-restore", _options),
     Scene("restore-confirm", _look, (USUAL_WINDOW, SMALLEST_WINDOW)),
     Scene("large-restore-confirm", _look_at_many, (USUAL_WINDOW, SMALLEST_WINDOW)),
-    Scene("restoring", _all_written),
+    Scene("restoring", _all_written, then=("restore-stopped",)),
     Scene("large-restoring", _restoring),
-    Scene("restore-stopped", _stopped),
     Scene("large-restored", _many_done, (USUAL_WINDOW, SMALLEST_WINDOW, DOUBLE_WINDOW)),
     Scene("restore-done", _done, (USUAL_WINDOW, LARGE_WINDOW)),
     Scene("done-unsigned", _done_unsigned),

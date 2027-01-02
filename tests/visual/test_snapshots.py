@@ -34,10 +34,9 @@ def test_each_picture_has_one_owner_and_each_owner_its_picture() -> None:
 
 def _scene_id(scene: Scene) -> str:
     """Keep every checkpoint selectable with -k, including those sharing a mount."""
-    w, h = scene.size
-    return "+".join(f"desk-{name}-{w}x{h}" for name in (scene.name, *scene.then))
+    return "+".join(file.removesuffix(".svg") for file in scene.files)
 
 
 @pytest.mark.parametrize("scene", SCENES, ids=_scene_id)
-async def test_snapshot(scene: Scene, update_tui_snapshots: bool) -> None:
-    await check_scene(scene, update=update_tui_snapshots)
+async def test_snapshot(scene: Scene) -> None:
+    await check_scene(scene)

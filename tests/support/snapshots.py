@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import os
 import re
 from collections.abc import Awaitable, Callable, Sequence
@@ -18,52 +17,36 @@ from tests.support.samples import SECRET, USUAL_WINDOW, Size
 from tests.support.waiting import PATIENCE
 
 
-def assert_svg_snapshot(
-    actual_svg: str,
-    baseline_path: Path,
-    *,
-    update: bool,
-) -> None:
-    """Compare an SVG exactly, leaving a viewable received file when it differs."""
+def _compare_snapshots(files: list[str], images: list[str], folder: Path) -> None:
+    """Leave every changed render for review. Never replace the approved SVGs."""
+    assert len(files) == len(images), f"Expected {len(files)} images, got {len(images)}"
+    for name, svg in zip(files, images, strict=True):
+        assert SECRET not in svg, f"{name} shows a passphrase"
 
-    actual_svg = _normalize_svg(actual_svg)
-    received_path = baseline_path.with_name(f"{baseline_path.stem}.received.svg")
+    changes = []
+    for name, svg in zip(files, images, strict=True):
+        baseline = folder / name
+        received = baseline.with_suffix(".received.svg")
+        actual = _normalize_svg(svg)
+        if baseline.exists():
+            expected = _normalize_svg(baseline.read_text(encoding="utf-8"))
+            if actual == expected:
+                received.unlink(missing_ok=True)
+                continue
+            reason = "changed at " + _first_mismatch(expected, actual)
+        else:
+            reason = "missing"
+        received.write_text(actual, encoding="utf-8")
+        changes.append(f"{name} {reason}. Review {received}")
 
-    if update:
-        baseline_path.parent.mkdir(parents=True, exist_ok=True)
-        baseline_path.write_text(actual_svg, encoding="utf-8")
-        received_path.unlink(missing_ok=True)
-        return
-
-    if not baseline_path.exists():
-        baseline_path.parent.mkdir(parents=True, exist_ok=True)
-        received_path.write_text(actual_svg, encoding="utf-8")
-        raise AssertionError(
-            f"Missing TUI SVG baseline: {baseline_path}\n"
-            f"Review the received render at {received_path}, then run this test with "
-            "--update-tui-snapshots."
-        )
-
-    expected_svg = _normalize_svg(baseline_path.read_text(encoding="utf-8"))
-    if actual_svg == expected_svg:
-        received_path.unlink(missing_ok=True)
-        return
-
-    received_path.write_text(actual_svg, encoding="utf-8")
-    expected_digest = hashlib.sha256(expected_svg.encode()).hexdigest()[:12]
-    actual_digest = hashlib.sha256(actual_svg.encode()).hexdigest()[:12]
-    mismatch = _first_mismatch(expected_svg, actual_svg)
-    raise AssertionError(
-        f"TUI SVG changed at {mismatch}.\n"
-        f"Expected {expected_digest}; received {actual_digest}.\n"
-        f"Compare {received_path} with {baseline_path}. If the render is intentional and has "
-        "been reviewed, rerun with --update-tui-snapshots."
-    )
+    if changes:
+        raise AssertionError("TUI SVG differences:\n" + "\n".join(changes))
 
 
 def _normalize_svg(svg: str) -> str:
     svg = svg.replace("\r\n", "\n")
-    svg = re.sub(r"\bterminal-\d+-([\w-]+)", r"terminal-\1", svg)
+    # Rich prefixes CSS selectors, element identifiers and clip references with a render ID.
+    svg = re.sub(r'(?m)(^ *\.|(?:class|id)="|clip-path="url\(#)terminal-\d+-', r"\1terminal-", svg)
     svg = re.sub(r"[ \t]+$", "", svg, flags=re.MULTILINE)
     return svg.rstrip() + "\n"
 
@@ -111,13 +94,11 @@ class Scene:
         return images
 
 
-async def check_scene(scene: Scene, *, update: bool) -> None:
+async def check_scene(scene: Scene) -> None:
     with mock.patch.dict(os.environ, {"COLORTERM": "truecolor", "TERM": "xterm-256color"}):
         os.environ.pop("NO_COLOR", None)
         images = await scene.take(scene)
-    for name, svg in zip(scene.files, images, strict=True):
-        assert SECRET not in svg, f"{name} shows a passphrase"
-        assert_svg_snapshot(svg, SNAPSHOTS / name, update=update)
+    _compare_snapshots(scene.files, images, SNAPSHOTS)
 
 
 async def photograph(desk: Desk, *, at_work: Sequence[str] = ()) -> str:

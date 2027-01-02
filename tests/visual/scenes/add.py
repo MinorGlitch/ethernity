@@ -15,7 +15,7 @@ from ethernity.formats.extension_mode import UpdateMode
 from tests.support.desk import ScreenHost
 from tests.support.opened_backup import fingerprint_of
 from tests.support.samples import ARCHIVE, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
-from tests.support.snapshots import Scene, Take
+from tests.support.snapshots import Scene
 from tests.support.update_tasks import (
     AddDesk,
     backup_with_updates,
@@ -77,23 +77,27 @@ async def _pictured(
             yield desk
 
 
-def _question(*words: str, **options: Any) -> Take:
-    async def take(scene: Scene) -> list[str]:
-        async with _pictured(scene.size, **options) as desk:
-            await desk.wait_to_see("Did you ever print", *words)
-            return await scene.capture(desk.desk)
+async def _question(scene: Scene) -> list[str]:
+    async with _pictured(scene.size) as desk:
+        await desk.wait_to_see("Did you ever print", "1 question left")
+        images = await scene.capture(desk.desk)
+        await desk.desk.resize(*scene.size)
+        await desk.say_newest()
+        await desk.wait_to_see("Review pages  r")
+        return images + await scene.capture(desk.desk)
 
-    return take
+
+async def _gone(scene: Scene) -> list[str]:
+    async with _pictured(scene.size, gone=True) as desk:
+        await desk.say_newest()
+        await desk.wait_to_see("1 file is gone", "Leave it out  x")
+        return await scene.capture(desk.desk)
 
 
-def _answered(*words: str, **options: Any) -> Take:
-    async def take(scene: Scene) -> list[str]:
-        async with _pictured(scene.size, **options) as desk:
-            await desk.say_newest()
-            await desk.wait_to_see(*words)
-            return await scene.capture(desk.desk)
-
-    return take
+async def _existing(scene: Scene) -> list[str]:
+    async with _pictured(scene.size, check_folder=_folder_that_exists) as desk:
+        await desk.wait_to_see("Did you ever print", "Load it first  r")
+        return await scene.capture(desk.desk)
 
 
 async def _options(scene: Scene) -> list[str]:
@@ -139,12 +143,9 @@ async def _partly(scene: Scene) -> list[str]:
 
 _ALL, _TWO = (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW), (USUAL_WINDOW, LARGE_WINDOW)
 SCENES = [
-    Scene("add-unconfirmed", _question("1 question left"), _ALL),
-    Scene("add-answered", _answered("Review pages  r"), _ALL),
-    Scene("gone-add", _answered("1 file is gone", "Leave it out  x", gone=True), _TWO),
-    Scene(
-        "save-update-exists", _question("Load it first  r", check_folder=_folder_that_exists), _TWO
-    ),
+    Scene("add-unconfirmed", _question, _ALL, then=("add-answered",)),
+    Scene("gone-add", _gone, _TWO),
+    Scene("save-update-exists", _existing, _TWO),
     Scene("options-add", _options, _TWO),
     Scene("add-confirm", _confirm, _TWO),
     Scene("add-done", _done, _ALL),

@@ -23,27 +23,18 @@ def _look(*, large: bool = False) -> Take:
     return take
 
 
-def _running(point: str, *words: str, large: bool = False) -> Take:
-    """The run at a point where it says ``words``."""
+def _running(*steps: tuple[str, str], large: bool = False, every_step: bool = False) -> Take:
+    """Photograph successive points of one run, while the next event is held."""
 
     async def take(scene: Scene) -> list[str]:
-        async with pictured_run(scene.size, large=large) as run:
+        async with pictured_run(scene.size, large=large, every_step=every_step) as run:
             await run.start()
-            await run.go_on_to(point, *words)
-            return await scene.capture(run.desk, at_work=["run"])
-
-    return take
-
-
-def _step(point: str, *words: str, large: bool = False) -> Take:
-    """The run at a point in the midst of a check, where it says ``words``."""
-
-    async def take(scene: Scene) -> list[str]:
-        async with pictured_run(scene.size, large=large, every_step=True) as run:
-            await run.start()
-            await run.go_before(run.run.points[run.run.points.index(point) + 1])
-            await run.wait_to_see(*words)
-            return await scene.capture(run.desk, at_work=["run"])
+            images = []
+            for point, words in steps:
+                await run.go_before(run.run.points[run.run.points.index(point) + 1])
+                await run.wait_to_see(words)
+                images.extend(await scene.capture(run.desk, at_work=["run"]))
+            return images
 
     return take
 
@@ -119,23 +110,38 @@ def _drive_unplugged(_records: Path) -> Exception:
 SCENES = [
     Scene("backup-confirm", _look(), (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)),
     Scene("large-confirm", _look(large=True)),
-    Scene("backup-starting", _running("reading", "Read files")),
-    Scene("backup-working", _running("drawn 2", "Recovery guide, checking")),
+    Scene(
+        "backup-starting",
+        _running(
+            ("reading", "Read files"),
+            ("drawn 2", "Recovery guide, checking"),
+            ("testing", "open the backup?"),
+        ),
+        then=("backup-working", "backup-checking"),
+    ),
     Scene(
         "large-working",
-        _running("drawn 2", "Recovery guide, checking", large=True),
+        _running(("drawn 2", "Recovery guide, checking"), large=True),
         (USUAL_WINDOW, SMALLEST_WINDOW),
     ),
-    Scene("backup-checking", _running("testing", "open the backup?")),
-    Scene("backup-half-checked", _step("page 30 of 2", "Recovery guide, checking")),
-    Scene("backup-stopping", _stopping),
-    Scene("backup-sheet-read", _step("shard 1", "open the backup?")),
     Scene(
-        "backup-opened", _step("open", "✓ 8 files"), (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
+        "backup-half-checked",
+        _running(
+            ("page 30 of 2", "Recovery guide, checking"),
+            ("shard 1", "open the backup?"),
+            ("saving", "This can't be stopped now"),
+            every_step=True,
+        ),
+        then=("backup-sheet-read", "backup-saving"),
     ),
-    Scene("large-opened", _step("open", "✓ 299 files", large=True)),
+    Scene("backup-stopping", _stopping),
+    Scene(
+        "backup-opened",
+        _running(("open", "✓ 8 files"), every_step=True),
+        (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW),
+    ),
+    Scene("large-opened", _running(("open", "✓ 299 files"), every_step=True, large=True)),
     Scene("backup-key-failed", _key_failed),
-    Scene("backup-saving", _step("saving", "This can't be stopped now")),
     Scene("backup-done", _done(), (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)),
     Scene("done-density", _done(_SMALLER_CODES)),
     Scene("stopped", _stopped),

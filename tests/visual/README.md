@@ -15,9 +15,10 @@ workers have finished and the screen has stopped changing.
    complete terminal at the target size. A changed snapshot is not automatically an improvement.
 3. Check hierarchy, focus, wrapping, clipping, horizontal overflow, sticky actions, and non-color
    status cues. Inspect every target size rather than approving from a diff alone.
-4. Only after that review, run
-   `uv run pytest tests/visual -v --update-tui-snapshots` to replace the baselines.
-5. Run `uv run pytest tests/visual -n 2 -v` again without the update flag.
+4. Approve only the files you reviewed. In `tests/visual/snapshots/`, replace each approved
+   baseline with the exact generated file, for example
+   `mv desk-home-120x36.received.svg desk-home-120x36.svg`.
+5. Run `uv run pytest tests/visual -n 2 -v` again to confirm the approved files match.
 
 Each module in `scenes/` lists its `SCENES`. Open a scene at its first size and call
 `scene.capture(desk)` to check the remaining sizes by resizing the mounted app. Give each

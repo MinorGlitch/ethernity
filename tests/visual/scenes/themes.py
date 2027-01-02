@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import chdir
 from functools import partial
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from ethernity.app.desk import palettes
 from ethernity.app.desk.defaults import load_saved_settings
@@ -16,9 +14,9 @@ from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from tests.support.desk import Desk, desk
 from tests.support.opened_backup import with_files
 from tests.support.samples import MANY_FILES
-from tests.support.screens import BACKUP, OTHER_BACKUP, open_check, papers_of, scan_of
 from tests.support.snapshots import Scene
-from tests.visual.setup import PICTURED, pictured_restore, pictured_run, select_scan
+from tests.visual.scenes.check import THEMED_SCAN, page_dialog, show_scan
+from tests.visual.setup import PICTURED, pictured_restore, pictured_run
 
 LIGHT, DARK = "catppuccin-latte", "nord"
 
@@ -63,14 +61,11 @@ async def _key_test(scene: Scene) -> list[str]:
 
 
 async def _page_test(scene: Scene) -> list[str]:
-    with TemporaryDirectory() as folder, chdir(folder):
-        scan = Path(folder) / "scan.pdf"
-        scan_of(scan, (BACKUP, 2), (BACKUP, 3), (OTHER_BACKUP, 1))
-        async with open_check(papers=papers_of(1, 2), size=scene.size) as dialog:
-            await _choose(dialog.desk, LIGHT, still=True)
-            await select_scan(dialog, scan)
-            await dialog.wait_to_see("Not all of this", "✓ Page 3")
-            return await _both(scene, dialog.desk)
+    async with page_dialog(scene.size) as dialog:
+        await _choose(dialog.desk, LIGHT, still=True)
+        await show_scan(dialog, THEMED_SCAN)
+        await dialog.wait_to_see("✓ Page 3")
+        return await _both(scene, dialog.desk)
 
 
 async def _restore(scene: Scene, files: Mapping[str, int], ready: int) -> list[str]:
