@@ -359,8 +359,7 @@ async def test_files_appear_in_a_folder_that_was_opened_before_it_was_listed() -
         await opened.press("right")
         letter = FileRow(key="/r/letters/a.txt", name="a.txt", folder=False, size=1)
         tree.listed = {"": tree.rows, "/r/letters": (letter,), "/r/legal": LEGAL}
-        await opened.pilot.pause()
-        assert opened.desk.sees("a.txt", "will.pdf")
+        await opened.wait_to_see("a.txt", "will.pdf")
         assert under_cursor(tree) == "/r/letters"
 
 
@@ -441,8 +440,7 @@ async def test_a_folder_the_user_never_touched_opens_when_its_files_come() -> No
         await opened.pilot.pause()
         assert not opened.desk.sees("ers-inside-0")
         tree.listed = {"": tree.rows, "/r/letters": listed("/r/letters"), "/r/legal": LEGAL}
-        await opened.pilot.pause()
-        assert opened.desk.sees("ers-inside-0", "will.pdf")
+        await opened.wait_to_see("ers-inside-0", "will.pdf")
 
 
 async def test_an_opened_folder_shows_as_open_while_its_files_are_on_the_way() -> None:
@@ -458,11 +456,9 @@ async def test_a_folder_that_was_away_comes_back_as_the_user_left_it() -> None:
 
         async def away_and_back() -> None:
             tree.listed = {**tree.listed, "": (ROWS[0], *ROWS[2:])}
-            await opened.pilot.pause()
-            assert not opened.desk.sees("legal/")
+            await opened.desk.until(lambda: not opened.desk.sees("legal/"), "legal/ to disappear")
             tree.listed = {**tree.listed, "": ROWS}
-            await opened.pilot.pause()
-            assert opened.desk.sees("legal/")
+            await opened.wait_to_see("legal/")
 
         await opened.press("down", "left")
         await away_and_back()

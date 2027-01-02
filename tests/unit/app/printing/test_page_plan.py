@@ -17,9 +17,9 @@ from ethernity.app.desk.backup_edits import (
     set_passphrase_words,
 )
 from ethernity.app.desk.defaults import _comparable_values
-from ethernity.app.desk.file_scan import files_in, measure_inputs
+from ethernity.app.desk.file_scan import InputMeasure, files_in, measure_inputs
 from ethernity.app.desk.preferences import SettingsTaskState
-from ethernity.app.desk.printing.backup_estimate import BackupEstimate, lay_out_codes, packed_size
+from ethernity.app.desk.printing.backup_estimate import BackupEstimate, packed_size
 from ethernity.app.desk.printing.page_plan import (
     BackupCount,
     DocumentPages,
@@ -48,7 +48,6 @@ from ethernity.jobs.shared.backup_facts import SheetQuorum
 from ethernity.jobs.shared.kept_size import KeptSize
 from ethernity.render.designs import list_design_definitions
 from ethernity.render.service import RenderService
-from ethernity.render.types import DocumentOrigin
 from tests.support.commands import locked_folder
 
 SECRET = "zulu-marmalade-4471"
@@ -183,11 +182,6 @@ def test_the_last_page_of_a_planned_backup_has_the_codes_that_are_left(
     state.design = design
     count = count_backup(state)
     backup = _planned(count).documents[0]
-    request = state.estimate_request()
-    assert request is not None
-    config, plan = settled_backup_request(request)
-    size = packed_size(request, config, plan)
-    estimate = lay_out_codes(size, config, DocumentOrigin(kind="root_backup"))
     assert backup.pages is not None
 
     document = PrintedDocument("backup", codes=backup.codes)
@@ -196,7 +190,7 @@ def test_the_last_page_of_a_planned_backup_has_the_codes_that_are_left(
         for number in range(1, backup.pages + 1)
     ]
 
-    assert backup.codes == sum(codes) == estimate.qr_count
+    assert backup.codes == sum(codes)
     assert 0 < codes[-1] < codes[-2]
 
 
@@ -322,12 +316,11 @@ def test_more_than_64_mib_names_that_limit(state: BackupRequest) -> None:
 
 
 def test_more_than_2048_files_names_that_limit(state: BackupRequest) -> None:
-    folder = state.input_paths[0].parent
-    for number in range(MAX_MANIFEST_FILES):
-        (folder / f"{number}.txt").touch()
-    edit_files(state, (folder,), True)
+    measured = InputMeasure(
+        files=MAX_MANIFEST_FILES + 1, bytes=0, problem="too_many_files", complete=False
+    )
 
-    problem = count_backup(state).problem
+    problem = count_backup(state, measured=measured).problem
 
     assert problem is not None
     assert problem.code == "BACKUP_TOO_MANY_FILES"

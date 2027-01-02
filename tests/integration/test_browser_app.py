@@ -39,6 +39,7 @@ async def local_client(
     server: browser.LocalServer, *, authenticate: bool = True
 ) -> AsyncIterator[TestClient]:
     async with TestClient(TestServer(await server._make_app())) as client:
+        assert client.server.port is not None
         server.port = client.server.port
         server.public_url = str(client.make_url("/")).rstrip("/")
         if authenticate:
@@ -71,8 +72,14 @@ async def test_desktop_stays_open_for_other_tabs_and_refreshes(input_reader) -> 
         await expect_screen(first, "Turn files into pages")
         await expect_screen(second, "Turn files into pages")
         services = tuple(server.services)
+        assert len(services) == 2
         await first.close()
-        assert not second.closed
+        async with asyncio.timeout(10):
+            while len(server.services) == 2:
+                await asyncio.sleep(0.02)
+        assert len(server.services) == 1
+        await second.send_json(["stdin", "\r"])
+        await expect_screen(second, "more options")
         await second.close()
         try:
             await asyncio.wait_for(asyncio.gather(*(s.closed.wait() for s in services)), 10)
@@ -314,8 +321,10 @@ async def test_desktop_shutdown_finishes_file_commit_and_reports_status(
             else:
                 await ws.close()
                 shutdown = tasks.create_task(service.closed.wait())
-            # Shutdown must not cross the commit boundary, even after the tab disconnects.
-            await asyncio.wait({shutdown}, timeout=0.2)
+            async with asyncio.timeout(10):
+                while not (tmp_path / "told-by-server").exists():
+                    await asyncio.sleep(0.02)
+            # The desk has heard the shutdown request and still owns the commit.
             assert not shutdown.done()
             assert not saved.parent.exists()
             assert not service.closed.is_set()

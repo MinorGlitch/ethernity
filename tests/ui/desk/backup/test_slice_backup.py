@@ -93,9 +93,10 @@ async def test_under_a_dialog_only_its_own_keys_are_told(tmp_path: Path, dialog:
         await opened.until(lambda: opened.sees("space mark", "esc home"), "the keys")
         before = opened.text.splitlines()[-1]
         await opened.press(key)
-        await opened.until(lambda: opened.sees(dialog, "enter "), dialog)
-        await opened.settle()
-        assert opened.text.count(" esc ") == 1
+        await opened.until(
+            lambda: opened.sees(dialog, "enter ") and opened.text.count(" esc ") == 1,
+            f"the keys for {dialog}",
+        )
         assert not opened.sees("space mark")
         assert not opened.sees("esc home")
         await opened.press("escape")
@@ -147,7 +148,7 @@ async def test_a_stopped_backup_leads_back_to_its_files(tmp_path: Path) -> None:
         await opened.until(lambda: opened.sees("Stopped", "enter go"), "the stop")
         await opened.press("enter")
         await opened.until(lambda: opened.sees(FILES, "1 file,"), "the choices")
-        assert list((tmp_path / "paper").iterdir()) == []
+        assert opened.result is None
 
 
 @pytest.mark.parametrize(
@@ -241,7 +242,7 @@ async def test_a_press_that_arrives_under_the_question_starts_nothing(tmp_path: 
         await opened.press("right", "enter")
         await opened.until(lambda: opened.closed, "the desk to close")
         assert run.states == []
-        assert list((tmp_path / "paper").iterdir()) == []
+        assert opened.result is None
 
 
 async def test_after_stay_the_run_can_be_started(tmp_path: Path) -> None:
@@ -276,7 +277,6 @@ async def test_enter_and_a_key_that_quits_never_give_a_run_and_the_question(
         await opened.open_new_backup()
         await opened.review()
         await opened.press_at_once(first, second)
-        await opened.settle()
         assert not opened.closed
         if opened.app.busy:
             assert not opened.sees(QUESTION)
@@ -284,4 +284,6 @@ async def test_enter_and_a_key_that_quits_never_give_a_run_and_the_question(
             await opened.until(lambda: opened.sees("Files are being written"), "the reason")
             assert not opened.closed
         else:
+            # Enter can also choose Stay and put us back on the review.
+            assert opened.sees(QUESTION) or opened.sees("Create this backup?", "enter go")
             assert run.states == []

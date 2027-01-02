@@ -133,7 +133,6 @@ async def test_each_update_says_how_many_files_are_new_or_changed(tmp_path: Path
         assert "changed" not in line_with(desk, "deed.txt")
         assert not desk.sees(OFFERED)
         await desk.press("c")
-        await desk.desk.settle()
         assert desk.sees("4 files", "deed.txt")
 
         await desk.press("up")
@@ -242,7 +241,6 @@ async def test_a_key_for_the_changes_does_nothing_in_the_original(tmp_path: Path
         await choose(desk, "original")
         await desk.wait_to_see("299 files")
         await desk.press("c")
-        await desk.desk.settle()
         assert desk.sees("299 files", "accounts/")
         await desk.press("down")
         await desk.wait_to_see("301 files", OFFERED)
@@ -507,13 +505,11 @@ async def test_the_words_can_be_read_on_the_lit_row(tmp_path: Path, name: str) -
             desk.host.theme = name
         await desk.press("c")
         await desk.wait_to_see("2 of 300 files", "late.pdf")
-        await desk.desk.settle()
-        assert desk.lit == "statement-01.pdf"
+        await desk.wait_to_light("statement-01.pdf")
         lit = {"changed": colours_beside(desk, "statement-01.pdf", "changed")}
         other = {"new": colours_beside(desk, "late.pdf", "new")}
         await desk.press("down")
         await desk.wait_to_light("late.pdf")
-        await desk.desk.settle()
         lit["new"] = colours_beside(desk, "late.pdf", "new")
         other["changed"] = colours_beside(desk, "statement-01.pdf", "changed")
         for word in ("new", "changed"):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -27,8 +27,8 @@ from tests.support.new_place_tasks import RebuildDesk, RestoreDesk, open_rebuild
 from tests.support.opened_backup import with_files
 from tests.support.runs import NEW_FOLDER, OpenRun, backup_job, held_backup, open_run
 from tests.support.samples import ARCHIVE, CHOSEN, FILES, MANY_FILES, UNREADABLE, Size
-from tests.support.screens import NewBackup, made_up_backup_count, open_new_backup
-from tests.support.snapshots import photograph
+from tests.support.screens import NewBackup, OpenCheck, made_up_backup_count, open_new_backup
+from tests.support.snapshots import Scene, Take
 
 # How many pages the backup and its guide have: about what 57 KB make, and what 350 KB make.
 FEW, MANY = (14, 54), (81, 335)
@@ -103,6 +103,14 @@ async def pictured_backup(
         marked = [records / name for name in chosen]
         async with open_new_backup(records, marked=marked, size=size, **options) as backup:
             yield backup
+
+
+async def select_scan(dialog: OpenCheck, path: Path) -> None:
+    """Supply the picker's result directly. UI tests exercise file search and typing."""
+    await dialog.wait_to_see("A printed page or a shard")
+    await dialog.press("enter")
+    await dialog.desk.wait_for_picker("Which scan?")
+    dialog.host.screen.dismiss((path,))
 
 
 # The run, from its last look to its end
@@ -227,7 +235,10 @@ PICTURED = {name: size for name, size in FILES.items() if name.startswith(CHOSEN
 
 @asynccontextmanager
 async def pictured_restore(
-    size: tuple[int, int], *found: OpenBackupSnapshot, refusal: JobIssue | None = None
+    size: tuple[int, int],
+    *found: OpenBackupSnapshot,
+    refusal: JobIssue | None = None,
+    progress_only: int | None = None,
 ) -> AsyncIterator[RestoreDesk]:
     """The same, with folders on screen that are the same on every machine and on no disk."""
 
@@ -242,16 +253,17 @@ async def pictured_restore(
             source=source,
             check_folder=lambda _path: refusal,
             save_in=place / "restored-files",
+            progress_only=progress_only,
             size=size,
         ) as desk:
             yield desk
 
 
-def unplugged_restore(error: Callable[[Path], Exception]) -> Callable[[Size], Awaitable[str]]:
+def unplugged_restore(error: Callable[[Path], Exception]) -> Take:
     """The picture of a restore whose drive is gone right after the files were saved to it."""
 
-    async def take(size: Size) -> str:
-        async with pictured_restore(size) as desk:
+    async def take(scene: Scene) -> list[str]:
+        async with pictured_restore(scene.size) as desk:
 
             def unplug(result: RestoreResult) -> RestoreResult:
                 drive = result.output_paths[0].parents[2]
@@ -261,6 +273,6 @@ def unplugged_restore(error: Callable[[Path], Exception]) -> Callable[[Size], Aw
             desk.run.afterwards = unplug
             await desk.start()
             await desk.end("Your files may be there")
-            return await photograph(desk.desk)
+            return await scene.capture(desk.desk)
 
     return take

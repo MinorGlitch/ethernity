@@ -394,7 +394,6 @@ async def test_a_read_from_before_a_save_ended_does_not_bring_old_values_back(
             await settings.wait_until_saved("page_size", "LETTER")
             read_ends.set()
             await settings.desk.app.workers.wait_for_complete()
-            await settings.desk.settle()
 
             assert "Letter" in settings.row("Paper size")
             assert settings.app_has.setting_value("page_size") == "LETTER"

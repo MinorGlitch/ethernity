@@ -45,7 +45,7 @@ from ethernity.jobs.shared.documents import DocumentKind
 from ethernity.jobs.shared.events import Phase, report
 from ethernity.jobs.shared.issues import JobIssue
 from ethernity.jobs.shared.recovery.service import RestoreResult
-from tests.support.desk import Host
+from tests.support.desk import Host, ScreenHost
 from tests.support.opened_backup import (
     Checker,
     HeldChecks,
@@ -86,7 +86,7 @@ class _ToldElsewhere(RebuildStories):
         return replace(RebuildStories.done(self, kind, result, progress), folder=NEW_FOLDER)
 
 
-class _PictureHost(Host):
+class _PictureHost(ScreenHost):
     """Keep the folder shown in a visual test separate from the temporary output."""
 
     def __init__(self, save_in: Path) -> None:
@@ -203,15 +203,17 @@ async def open_rebuild(
 
 
 class HeldFiles(HeldRun):
-    """Script the read and unlock phases, then pause the real writer at its progress reports."""
+    """Pause the real writer at progress reports, or supply one count for large pictures."""
 
-    def __init__(self, snapshot: OpenBackupSnapshot) -> None:
+    def __init__(self, snapshot: OpenBackupSnapshot, progress_only: int | None) -> None:
         super().__init__()
         self.verified = True
         self.restored: list[restore_job.RestoreRequest] = []
         self.snapshot = snapshot
         count = max((len(v.files) for v in snapshot.versions), default=0)
-        self._file_points = (*(f"written {i}" for i in range(count + 1)), "saving")
+        self.progress_only = progress_only
+        steps = range(count + 1) if progress_only is None else (progress_only,)
+        self._file_points = (*(f"written {i}" for i in steps), "saving")
         self.hold()
 
     @property
@@ -235,12 +237,27 @@ class HeldFiles(HeldRun):
         version = chosen_version(state, self.snapshot)
         assert version is not None
         report(Phase.WRITE)
-        with mock.patch.object(outputs, "report", self._progress):
-            paths = outputs.write_recovered_outputs(
-                str(state.output_path),
-                [(SimpleNamespace(path=name), bytes(size)) for name, size in version.files],
-                single_entry_output_is_directory=True,
-            )
+        if self.progress_only is None:
+            with mock.patch.object(outputs, "report", self._progress):
+                paths = outputs.write_recovered_outputs(
+                    str(state.output_path),
+                    [(SimpleNamespace(path=name), bytes(size)) for name, size in version.files],
+                    single_entry_output_is_directory=True,
+                )
+        else:
+            # Large pictures need one visible count, even when intermediate reports are throttled.
+            total = len(version.files)
+            report(job_events.Destination(state.output_path))
+            self.wait_at(f"written {self.progress_only}")
+            report(job_events.FilesWritten(self.progress_only, total))
+            self.wait_at("saving")
+            if self.progress_only != total:
+                report(job_events.FilesWritten(total, total))
+            job_events.emit_finalizing()
+            # SaveWatch checks whether the destination is nonempty.
+            paths = tuple(state.output_path / name for name, _ in version.files)
+            paths[0].parent.mkdir(parents=True)
+            paths[0].touch()
         return self.afterwards(
             RestoreResult(
                 output_paths=paths,
@@ -289,6 +306,7 @@ async def open_restore(
     check: Checker | None = None,
     check_folder: Callable[[Path], JobIssue | None] = check_restore_folder,
     save_in: Path | None = None,
+    progress_only: int | None = None,
     size: tuple[int, int] = (120, 36),
 ) -> AsyncIterator[RestoreDesk]:
     """Restore a made-up backup that lies in ``folder``. ``check`` looks at more pages for it."""
@@ -296,7 +314,7 @@ async def open_restore(
     snapshots = found or (open_snapshot(),)
     host = Host() if save_in is None else _PictureHost(save_in)
     host.animation_level = "none"
-    run, pages = HeldFiles(snapshots[-1]), HeldChecks(at="the pages")
+    run, pages = HeldFiles(snapshots[-1], progress_only), HeldChecks(at="the pages")
     with (
         mock.patch.object(restore_panel, "check_restore_folder", check_folder),
         mock.patch.multiple(

@@ -6,20 +6,20 @@ from pkgutil import iter_modules
 
 import pytest
 
-from tests.support.snapshots import SNAPSHOTS, Picture, check_picture
+from tests.support.snapshots import SNAPSHOTS, Scene, check_scene
 from tests.visual import scenes
 
 
-def _pictures() -> list[Picture]:
-    pictures = []
+def _all_scenes() -> list[Scene]:
+    result = []
     for module in iter_modules(scenes.__path__, scenes.__name__ + "."):
-        group = import_module(module.name).PICTURES
+        group = import_module(module.name).SCENES
         assert group, module.name
-        pictures.extend(group)
-    return pictures
+        result.extend(group)
+    return result
 
 
-PICTURES = _pictures()
+SCENES = _all_scenes()
 
 
 def test_each_picture_has_one_owner_and_each_owner_its_picture() -> None:
@@ -29,9 +29,9 @@ def test_each_picture_has_one_owner_and_each_owner_its_picture() -> None:
         if not path.name.endswith(".received.svg")
     )
     assert approved
-    assert Counter(picture.file for picture in PICTURES) == approved
+    assert Counter(file for scene in SCENES for file in scene.files) == approved
 
 
-@pytest.mark.parametrize("picture", PICTURES, ids=str)
-async def test_snapshot(picture: Picture, update_tui_snapshots: bool) -> None:
-    await check_picture(picture, update=update_tui_snapshots)
+@pytest.mark.parametrize("scene", SCENES, ids=lambda scene: scene.files[0][:-4])
+async def test_snapshot(scene: Scene, update_tui_snapshots: bool) -> None:
+    await check_scene(scene, update=update_tui_snapshots)

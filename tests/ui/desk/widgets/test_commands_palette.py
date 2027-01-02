@@ -22,8 +22,17 @@ WHAT_INSIDE_IS = "What the new backup will hold"
 async def open_commands(opened: Desk) -> str:
     """Open the palette, and get what it offers."""
     await opened.press("ctrl+p")
-    await opened.until(lambda: opened.sees("Search for commands", "Quit"), "the commands")
-    await opened.settle()
+    await opened.until(
+        lambda: (
+            opened.sees("Search for commands", "Close Ethernity")
+            and all(
+                worker.is_finished
+                for worker in opened.app.workers
+                if worker.node is opened.app.screen
+            )
+        ),
+        "the full list of commands",
+    )
     return opened.text
 
 
@@ -160,12 +169,7 @@ async def test_diagnostics_open_only_once(tmp_path: Path) -> None:
     async with with_a_backup(tmp_path) as opened:
         await look_inside(opened)
         await opened.until(lambda: opened.sees("Input entries"), "what is in it")
-        await opened.press("ctrl+p")
-        await opened.until(
-            lambda: opened.sees("Search for commands", "Close Ethernity"), "the commands"
-        )
-        await opened.settle()
-        assert WHAT_INSIDE_IS not in opened.text
+        assert WHAT_INSIDE_IS not in await open_commands(opened)
         await opened.press("escape")
 
         await opened.press("escape")

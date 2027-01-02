@@ -414,6 +414,7 @@ async def open_backup(
     check: Checker | None = None,
     source: BackupSource | None = None,
     added: Sequence[Path] = (),
+    expected_newest: str | None = None,
     read_folder: Callable[[Path], FolderListing] = list_folder,
     size: tuple[int, int] = (120, 36),
     host: Host | None = None,
@@ -440,6 +441,8 @@ async def open_backup(
         host.tasks.add_files.input_paths = [path for path in added if path not in folders]
     if source is not None:
         host.opened_backup.load(source)
+        if expected_newest is not None:
+            host.opened_backup.expect_newest(expected_newest)
     with (
         chdir(folder),
         mock.patch.multiple(

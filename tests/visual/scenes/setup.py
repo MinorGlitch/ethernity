@@ -2,42 +2,34 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
-
-from tests.support.samples import DOUBLE_WINDOW, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
+from tests.support.samples import DOUBLE_WINDOW, LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW
 from tests.support.screens import DESIGN, PAPER, SHEETS, NewComputer, see
-from tests.support.snapshots import Picture, photograph
+from tests.support.snapshots import Scene, Take
 from tests.visual.setup import home_with
 
 
-def _after(*keys: str, sees: str) -> Callable[[Size], Awaitable[str]]:
+def _after(*keys: str, sees: str) -> Take:
     """The setup of a new user who pressed these keys. The page counts are made up."""
 
-    async def take(size: Size) -> str:
+    async def take(scene: Scene) -> list[str]:
         with home_with({}):
-            async with NewComputer().start(size) as opened:
+            async with NewComputer().start(scene.size) as opened:
                 await see(opened, PAPER)
                 await opened.press(*keys)
                 await see(opened, sees)
-                return await photograph(opened)
+                return await scene.capture(opened)
 
     return take
 
 
 EVERY_SIZE = (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW, DOUBLE_WINDOW)
-PICTURES = [
-    *(Picture("setup-paper", size, _after(sees=PAPER)) for size in EVERY_SIZE),
-    Picture("setup-paper-letter", USUAL_WINDOW, _after("down", sees="Use Letter")),
-    *(
-        Picture("setup-paper-a5", size, _after("down", "down", sees="Use A5"))
-        for size in EVERY_SIZE
-    ),
-    *(Picture("setup-design", size, _after("enter", sees=DESIGN)) for size in EVERY_SIZE),
-    Picture("setup-design-forge", USUAL_WINDOW, _after("enter", "down", "down", sees="Use Forge")),
-    Picture("setup-design-on-a5", USUAL_WINDOW, _after("down", "down", "enter", sees=DESIGN)),
-    *(Picture("setup-sheets", size, _after("enter", "enter", sees=SHEETS)) for size in EVERY_SIZE),
-    *(
-        Picture("setup-sheets-5", size, _after("enter", "enter", "down", sees="any 3 of 5"))
-        for size in EVERY_SIZE
-    ),
+SCENES = [
+    Scene("setup-paper", _after(sees=PAPER), EVERY_SIZE),
+    Scene("setup-paper-letter", _after("down", sees="Use Letter")),
+    Scene("setup-paper-a5", _after("down", "down", sees="Use A5"), EVERY_SIZE),
+    Scene("setup-design", _after("enter", sees=DESIGN), EVERY_SIZE),
+    Scene("setup-design-forge", _after("enter", "down", "down", sees="Use Forge")),
+    Scene("setup-design-on-a5", _after("down", "down", "enter", sees=DESIGN)),
+    Scene("setup-sheets", _after("enter", "enter", sees=SHEETS), EVERY_SIZE),
+    Scene("setup-sheets-5", _after("enter", "enter", "down", sees="any 3 of 5"), EVERY_SIZE),
 ]

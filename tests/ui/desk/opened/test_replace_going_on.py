@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
 from ethernity.app.desk.panels.replace import SheetValues
-from ethernity.jobs.replace.request import ReplacementRecoveryRequest
-from ethernity.jobs.replace.service import ReplacementResult
 from tests.support.commands import needs_folder_rights
 from tests.support.opened_backup import HeldChecks, open_snapshot
 from tests.support.samples import SMALLEST_WINDOW
@@ -47,7 +46,8 @@ async def test_a_sealed_backup_says_what_it_needs_and_can_not_go_on(tmp_path: Pa
 
 async def test_a_folder_that_exists_is_never_used_and_another_name_is(tmp_path: Path) -> None:
     (tmp_path / NEW_SHARDS_FOLDER).mkdir()
-    async with open_replace(tmp_path) as desk:
+    submitted = mock.Mock(wraps=shards_saved_at_once)
+    async with open_replace(tmp_path, run=submitted) as desk:
         await desk.wait_to_see("Already here", "it won't be replaced", "Change folder  w")
         await desk.press("w")
         await desk.wait_to_see("Save the new shards as")
@@ -58,8 +58,8 @@ async def test_a_folder_that_exists_is_never_used_and_another_name_is(tmp_path: 
         await desk.last_look()
         await desk.press("enter")
         await desk.wait_to_see("Your new shards are ready")
-    assert not list((tmp_path / NEW_SHARDS_FOLDER).iterdir())
-    assert len(list((tmp_path / "second set").iterdir())) == 3
+    submitted.assert_called_once()
+    assert submitted.call_args.args[0].output_dir == tmp_path / "second set"
 
 
 @pytest.mark.parametrize(
@@ -113,13 +113,9 @@ async def test_a_folder_that_came_meanwhile_is_seen_when_the_button_is_pressed(
 
 
 async def test_a_paper_that_is_changed_after_r_is_in_the_last_look(tmp_path: Path) -> None:
-    look, made = HeldChecks(), []
-
-    def run(state: ReplacementRecoveryRequest) -> ReplacementResult:
-        made.append(state.paper_size)
-        return shards_saved_at_once(state)
-
-    async with open_replace(tmp_path, check_folder=look, run=run) as desk:
+    look = HeldChecks()
+    submitted = mock.Mock(wraps=shards_saved_at_once)
+    async with open_replace(tmp_path, check_folder=look, run=submitted) as desk:
         try:
             await desk.wait_to_see("Review pages  r")
             await desk.nothing_at_work()
@@ -136,11 +132,13 @@ async def test_a_paper_that_is_changed_after_r_is_in_the_last_look(tmp_path: Pat
         await desk.wait_to_see("Create 3 new shards?", "enter go")
         await desk.press("enter")
         await desk.wait_to_see("Your new shards are ready")
-        assert made == ["LETTER"]
+        submitted.assert_called_once()
+        assert submitted.call_args.args[0].paper_size == "LETTER"
 
 
 async def test_a_last_minute_change_is_reviewed_and_kept_when_going_back(tmp_path: Path) -> None:
-    async with open_replace(tmp_path) as desk:
+    submitted = mock.Mock(wraps=shards_saved_at_once)
+    async with open_replace(tmp_path, run=submitted) as desk:
         await desk.wait_to_see("Review pages  r")
         await desk.press("down")
         await desk.desk.press_at_once("right", "r")
@@ -150,7 +148,7 @@ async def test_a_last_minute_change_is_reviewed_and_kept_when_going_back(tmp_pat
         await desk.wait_to_see("plus any 2 of 4", "4 PDFs, 4 pages")
         await desk.last_look()
         assert desk.sees("Create 4 new shards?")
-    assert not (tmp_path / NEW_SHARDS_FOLDER).exists()
+    submitted.assert_not_called()
 
 
 async def test_after_the_sheets_are_made_comes_home(tmp_path: Path) -> None:

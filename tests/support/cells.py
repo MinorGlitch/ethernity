@@ -131,11 +131,9 @@ class OpenStand:
 
     async def press(self, *keys: str) -> None:
         await self.desk.press(*keys)
-        await self.pilot.pause()
 
     async def click(self, widget: Widget, offset: tuple[int, int] = (0, 0)) -> None:
         await self.pilot.click(widget, offset=offset)
-        await self.pilot.pause()
 
     async def wheel(self, widget: Widget, notches: int) -> None:
         """Turn the mouse wheel over a control: down, or up when it is below 0."""

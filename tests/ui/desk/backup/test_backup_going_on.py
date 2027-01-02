@@ -53,7 +53,6 @@ async def test_review_waits_for_a_look_at_the_save_folder(tmp_path: Path) -> Non
         records, marked=[records / "notes.txt"], check_folder=looking
     ) as backup:
         await backup.desk.press_at_once("r", "r")
-        await backup.desk.settle()
         assert backup.host.reviews == 0
         looking.end.set()
         await backup.desk.until(lambda: backup.host.reviews > 0, "the review")
@@ -94,7 +93,6 @@ async def test_review_waits_for_a_look_at_a_folder_just_chosen(tmp_path: Path) -
         await backup.press("up", "enter")
         await backup.desk.until(lambda: backup.state.output_dir == records / "legal", "the folder")
         await backup.press("r")
-        await backup.desk.settle()
         assert backup.host.reviews == 0
         looking.end.set()
         await backup.desk.until(lambda: backup.host.reviews == 1, "the review")
@@ -111,6 +109,8 @@ async def test_review_right_after_a_mark_includes_it(tmp_path: Path) -> None:
 async def test_review_with_nothing_marked_says_so_and_goes_to_the_files(tmp_path: Path) -> None:
     async with open_new_backup(some_records(tmp_path)) as backup:
         await backup.light("notes.txt")
+        await backup.wait_to_see("Mark something to back up")
+        assert not backup.sees("counting")
         await backup.press("shift+tab", "enter")
         await backup.desk.until(
             lambda: backup.desk.text.count("Mark something to back up") == 2, "the reason"
@@ -129,7 +129,6 @@ async def test_a_read_only_folder_says_so_and_another_can_be_chosen(tmp_path: Pa
             "× Can't save here", "this folder is read-only", "Change folder  w"
         )
         await backup.press("r")
-        await backup.desk.settle()
         assert backup.host.reviews == 0
 
         await backup.click("Change folder")
@@ -236,7 +235,6 @@ async def test_two_toggles_on_a_slow_drive_run_once_each_before_review(
             await backup.press("space")
             await backup.desk.until(storing.is_set, "the first mark")
             await backup.desk.press_at_once("space", "r")
-            await backup.desk.settle()
             assert backup.host.reviews == 0
             go_on.set()
             await backup.desk.until(lambda: backup.host.reviews == 1, "review after both edits")
@@ -251,7 +249,6 @@ async def test_escape_waits_for_a_mark_that_is_still_being_stored(tmp_path: Path
             await backup.press("space")
             await backup.desk.until(storing.is_set, "the mark to be stored")
             await backup.press("escape")
-            await backup.desk.settle()
             assert not backup.answers
             assert backup.desk.open_task == "backup"
             go_on.set()
@@ -288,6 +285,5 @@ async def test_the_keys_do_nothing_while_the_app_is_leaving(tmp_path: Path) -> N
         await backup.wait_to_see("about 19 pages")
         backup.host.screen.disabled = True
         await backup.press("r", "m")
-        await backup.desk.settle()
         assert backup.host.reviews == 0
         assert not backup.sees("More options")

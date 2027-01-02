@@ -8,13 +8,12 @@ from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 
 from ethernity.app.desk.opening.backup_snapshot import OpenBackupSnapshot
 from ethernity.app.desk.panels.add_facts import UpdateFolderCheck
-from ethernity.jobs.add_files.request import AddFilesRequest
-from ethernity.jobs.add_files.service import AddFilesExecutionResult
 from tests.support.opened_backup import HeldChecks, sheet
 from tests.support.update_tasks import (
     FINGERPRINT,
@@ -25,6 +24,7 @@ from tests.support.update_tasks import (
     held_leaving_out,
     open_add,
     save_refused_at_the_end,
+    saved_with_sheets,
     saved_without_sheets,
     unreadable_codes,
     update_saved_at_once,
@@ -69,20 +69,21 @@ async def test_the_last_look_says_what_the_update_is_and_asks_nothing_again(tmp_
         # The new pages are called an update.
         await desk.wait_to_see("■ Update 03", "■ Recovery guide")
         assert not desk.sees("■ Backup")
-        assert not desk.sees("may omit a newer")
 
 
 async def test_a_finished_update_says_where_to_keep_it_and_leaves_nothing_behind(
     tmp_path: Path,
 ) -> None:
     records = files_to_add(tmp_path)
-    async with open_add(records) as desk:
+    submit = mock.Mock(wraps=update_saved_at_once)
+    async with open_add(records, run=submit) as desk:
         await desk.wait_to_see("Choose files  r")
         await desk.add("keys.txt")
         await desk.say_newest()
         await desk.run("Update 03 is ready", "2 PDFs, 7 pages, all checked")
         await desk.wait_to_see("Made on your word that 02 was the last update")
-        assert (records / UPDATE_FOLDER).is_dir()
+        submit.assert_called_once()
+        assert submit.call_args.args[0].output_dir == records / UPDATE_FOLDER
         assert not desk.sees("Try again")
         await desk.press("escape")
         await desk.wait_to_see("or open a backup you have")
@@ -91,26 +92,22 @@ async def test_a_finished_update_says_where_to_keep_it_and_leaves_nothing_behind
 
 
 async def test_pressing_twice_opens_one_last_look(tmp_path: Path) -> None:
-    asked: list[Any] = []
-    async with open_ready(files_to_add(tmp_path), run=lambda state: asked.append(state)) as desk:
+    submit = mock.Mock(wraps=update_saved_at_once)
+    async with open_ready(files_to_add(tmp_path), run=submit) as desk:
         await desk.press("r", "r")
         await desk.wait_to_see("Create update 03?", "enter go")
         await desk.press("escape")
         await desk.back()
         await desk.wait_to_see("Review pages  r")
         await desk.last_look()
-        assert not asked
+        submit.assert_not_called()
 
 
 async def test_a_folder_that_is_chosen_after_r_is_the_one_that_counts(tmp_path: Path) -> None:
-    look, made = HeldChecks(UpdateFolderCheck()), []
+    look = HeldChecks(UpdateFolderCheck())
     (tmp_path / "elsewhere").mkdir()
-
-    def run(state: AddFilesRequest) -> AddFilesExecutionResult:
-        made.append(state.output_dir)
-        return update_saved_at_once(state)
-
-    async with open_ready(files_to_add(tmp_path), check_folder=look, run=run) as desk:
+    submit = mock.Mock(wraps=update_saved_at_once)
+    async with open_ready(files_to_add(tmp_path), check_folder=look, run=submit) as desk:
         try:
             await desk.nothing_at_work()
             look.hold()
@@ -126,19 +123,16 @@ async def test_a_folder_that_is_chosen_after_r_is_the_one_that_counts(tmp_path: 
         await desk.wait_to_see("Create update 03?", "enter go")
         await desk.press("enter")
         await desk.wait_to_see("Update 03 is ready")
-        assert made == [tmp_path / "elsewhere" / UPDATE_FOLDER]
+        submit.assert_called_once()
+        assert submit.call_args.args[0].output_dir == tmp_path / "elsewhere" / UPDATE_FOLDER
 
 
 async def test_a_file_that_is_left_out_after_r_is_not_in_the_update(tmp_path: Path) -> None:
-    records, look, made = files_to_add(tmp_path), HeldChecks(UpdateFolderCheck()), []
-
-    def run(state: AddFilesRequest) -> AddFilesExecutionResult:
-        made.append(state.new_files)
-        return update_saved_at_once(state)
-
+    records, look = files_to_add(tmp_path), HeldChecks(UpdateFolderCheck())
+    submit = mock.Mock(wraps=update_saved_at_once)
     added = (records / "keys.txt", records / "insurance.pdf")
     with held_leaving_out() as leaving:
-        async with open_add(tmp_path, check_folder=look, run=run, added=added) as desk:
+        async with open_add(tmp_path, check_folder=look, run=submit, added=added) as desk:
             await desk.say_newest()
             await desk.wait_to_see("Review pages  r")
             await desk.nothing_at_work()
@@ -159,7 +153,8 @@ async def test_a_file_that_is_left_out_after_r_is_not_in_the_update(tmp_path: Pa
             await desk.wait_to_see("Create update 03?", "1 file, 1.0 KB", "enter go")
             await desk.press("enter")
             await desk.wait_to_see("Update 03 is ready")
-            assert made == [(records / "insurance.pdf",)]
+            submit.assert_called_once()
+            assert submit.call_args.args[0].new_files == (records / "insurance.pdf",)
 
 
 async def test_a_folder_that_came_meanwhile_stops_the_last_look(tmp_path: Path) -> None:
@@ -168,7 +163,7 @@ async def test_a_folder_that_came_meanwhile_stops_the_last_look(tmp_path: Path) 
         (records / UPDATE_FOLDER).mkdir()
         await desk.press("r")
         await desk.wait_to_see("Update 03 is already here", "Change folder  w")
-        await desk.desk.settle()
+        await desk.nothing_at_work()
         assert desk.task == "add_files"
         assert not desk.sees("Create update 03?")
 
@@ -243,33 +238,44 @@ async def test_sheets_that_were_not_made_are_made_alone(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "opening,save,expected,absent",
+    "opening,save,ending,expected,absent",
     [
         (
             backup_with_updates(sheets=_OPENED_WITH),
-            update_saved_at_once,
+            saved_with_sheets,
+            "Update 03 is ready",
             ("Shard 1", "Shard 2", "Shard 3"),
             "Passphrase",
         ),
         (
             backup_with_updates(sheets=_OPENED_WITH),
             partial(saved_without_sheets, drawn=3),
+            "Update 03 is saved",
             ("Shard 1", "Shard 3"),
             "Shard 2",
         ),
-        (backup_with_updates(by_passphrase=True), update_saved_at_once, ("Passphrase",), "Shard 1"),
+        (
+            backup_with_updates(by_passphrase=True),
+            update_saved_at_once,
+            "Update 03 is ready",
+            ("Passphrase",),
+            "Shard 1",
+        ),
     ],
     ids=["new shards", "drawn but unsaved shards", "passphrase"],
 )
 async def test_pdf_test_offers_only_the_keys_of_the_saved_update(
-    tmp_path: Path, opening: OpenBackupSnapshot, save, expected: tuple[str, ...], absent: str
+    tmp_path: Path,
+    opening: OpenBackupSnapshot,
+    save,
+    ending: str,
+    expected: tuple[str, ...],
+    absent: str,
 ) -> None:
     async with open_ready(files_to_add(tmp_path), opening, run=save, animated=False) as desk:
         if not opening.by_passphrase:
             await require_three_shards(desk)
-        await desk.run(
-            "Update 03 is saved" if save is not update_saved_at_once else "Update 03 is ready"
-        )
+        await desk.run(ending)
         await desk.press("t")
         await desk.wait_to_see("What do you want to test?")
         await desk.press("down")

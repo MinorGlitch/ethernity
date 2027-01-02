@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping
 from contextlib import chdir
 from functools import partial
 from pathlib import Path
@@ -15,10 +15,10 @@ from ethernity.app.desk.task_types import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from tests.support.desk import Desk, desk
 from tests.support.opened_backup import with_files
-from tests.support.samples import MANY_FILES, USUAL_WINDOW, Size
+from tests.support.samples import MANY_FILES
 from tests.support.screens import BACKUP, OTHER_BACKUP, open_check, papers_of, scan_of
-from tests.support.snapshots import Picture, photograph
-from tests.visual.setup import PICTURED, pictured_restore, pictured_run
+from tests.support.snapshots import Scene, Take
+from tests.visual.setup import PICTURED, pictured_restore, pictured_run, select_scan
 
 
 async def _choose(opened: Desk, theme: str, *, still: bool = False) -> None:
@@ -33,61 +33,63 @@ async def _choose(opened: Desk, theme: str, *, still: bool = False) -> None:
     await opened.until(lambda: opened.app.current_theme == wanted, f"the theme {theme}")
 
 
-def _home(theme: str) -> Callable[[Size], Awaitable[str]]:
-    async def take(size: Size) -> str:
+def _home(theme: str) -> Take:
+    async def take(scene: Scene) -> list[str]:
         tasks = TaskModels.fresh(load_saved_settings(DEFAULT_CONFIG_PATH))
         # From the start: the logo could be on its way when the picture is taken.
         tasks.settings.set_setting_value("ui_no_animations", True)
-        async with desk(size=size, tasks=tasks) as opened:
+        async with desk(size=scene.size, tasks=tasks) as opened:
             await opened.until(lambda: opened.fan is not None, "the papers")
             await _choose(opened, theme)
-            return await photograph(opened)
+            return await scene.capture(opened)
 
     return take
 
 
-def _key_test(theme: str) -> Callable[[Size], Awaitable[str]]:
-    async def take(size: Size) -> str:
-        async with pictured_run(size, every_step=True) as run:
+def _key_test(theme: str) -> Take:
+    async def take(scene: Scene) -> list[str]:
+        async with pictured_run(scene.size, every_step=True) as run:
             await _choose(run.desk, theme)
             await run.start()
             points = run.run.points
             await run.go_before(points[points.index("open") + 1])
             await run.wait_to_see("✓ 8 files")
-            return await photograph(run.desk, at_work=["run"])
+            return await scene.capture(run.desk, at_work=["run"])
 
     return take
 
 
-def _page_test(theme: str) -> Callable[[Size], Awaitable[str]]:
-    async def take(size: Size) -> str:
+def _page_test(theme: str) -> Take:
+    async def take(scene: Scene) -> list[str]:
         with TemporaryDirectory() as folder, chdir(folder):
             scan_of(Path(folder) / "scan.pdf", (BACKUP, 2), (BACKUP, 3), (OTHER_BACKUP, 1))
-            async with open_check(papers=papers_of(1, 2), size=size) as dialog:
+            async with open_check(papers=papers_of(1, 2), size=scene.size) as dialog:
                 await _choose(dialog.desk, theme, still=True)
-                await dialog.test_a_page("scan.pdf")
+                await select_scan(dialog, Path(folder) / "scan.pdf")
                 await dialog.wait_to_see("Not all of this", "✓ Page 3")
-                return await photograph(dialog.desk)
+                return await scene.capture(dialog.desk)
 
     return take
 
 
-def _restore(theme: str, files: Mapping[str, int], ready: int) -> Callable[[Size], Awaitable[str]]:
+def _restore(theme: str, files: Mapping[str, int], ready: int) -> Take:
     """A restore while the first ``ready`` files are back."""
 
-    async def take(size: Size) -> str:
-        async with pictured_restore(size, with_files(files)) as restore:
+    async def take(scene: Scene) -> list[str]:
+        async with pictured_restore(
+            scene.size, with_files(files), progress_only=ready if files is MANY_FILES else None
+        ) as restore:
             await _choose(restore.desk, theme, still=True)
             await restore.start()
             restore.run.go_on_to(f"written {ready}")
             await restore.desk.until(lambda: restore.papers.done == ready, "the files")
-            return await photograph(restore.desk, at_work=["run"])
+            return await scene.capture(restore.desk, at_work=["run"])
 
     return take
 
 
-PICTURES = [
-    Picture(f"theme-{theme}-{name}", USUAL_WINDOW, take(theme))
+SCENES = [
+    Scene(f"theme-{theme}-{name}", take(theme))
     for theme in ("catppuccin-latte", "nord")
     for name, take in (
         ("home", _home),

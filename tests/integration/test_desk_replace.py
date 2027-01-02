@@ -49,11 +49,14 @@ async def test_new_sheets_made_on_the_desk_open_the_backup_without_any_old_one(
 
     new = sorted((backup / "replacement-recovery-docs").glob("shard-*.pdf"))
     assert len(new) == 5
-    sheets = [word for sheet in new[2:] for word in ("--recovery-document", sheet)]
     restored = tmp_path / "restored"
-    run_command(
-        ["restore", "--scan", backup / "qr_document.pdf", *sheets, "--output", restored, "--yes"]
-    )
+    restore = ["restore", "--scan", backup / "qr_document.pdf", "--output", restored, "--yes"]
+    two = [word for sheet in new[2:4] for word in ("--recovery-document", sheet)]
+    refused = run_command([*restore, *two], expect=1)
+    assert "need at least 3 shard(s) to recover passphrase" in refused.stderr
+    assert not restored.exists()
+
+    run_command([*restore, *two, "--recovery-document", new[4]])
     assert contents(restored) == contents(desk_records)
     # Nothing of the old backup was touched.
     after = contents(backup)

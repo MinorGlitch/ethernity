@@ -17,5 +17,4 @@ async def test_the_notice_about_a_broken_settings_file_does_not_lie_over_setting
         await opened.press("comma")
         # Settings says it itself, at its top.
         await opened.until(lambda: opened.sees("so these are the built-in"), "Settings")
-        await opened.settle()
         assert not opened.sees("You see the built-in")

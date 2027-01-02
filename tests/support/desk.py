@@ -16,6 +16,7 @@ from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
 from typing import Any
+from unittest.mock import patch
 
 from rich.color import blend_rgb
 from textual import events, on
@@ -28,6 +29,7 @@ from textual.screen import Screen
 from textual.strip import Strip
 from textual.widgets import Button, Footer, Input, Label
 
+from ethernity.app import output_paths
 from ethernity.app.desk.app import DeskApp
 from ethernity.app.desk.execution.outcome import RunEnding, RunResult
 from ethernity.app.desk.help import Help
@@ -346,9 +348,11 @@ async def open_desk(
     # Screens pushed by the test inherit its context, not the app task's.
     token = message_hook.set(note)
     try:
-        with pilot_clock():
+        # Viewer actions run in threads, including while the app is shutting down.
+        with pilot_clock(), patch.object(output_paths, "_open") as viewer:
             async with app.run_test(size=size, notifications=True, message_hook=note) as pilot:
                 yield Desk(app, pilot, changed)
+            viewer.assert_not_called()
     finally:
         message_hook.reset(token)
 

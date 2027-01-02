@@ -157,10 +157,8 @@ async def test_stacked_dialogs_darken_only_the_desk(tmp_path: Path) -> None:
             desk.tasks.kit.output_path = tmp_path / "kit.pdf"
             await desk.press("ctrl+c")
             await desk.until(lambda: desk.sees("Quit"), "the question")
-            await desk.settle()
             first = _behind(desk)
             await desk.show(QuitDialog([("New backup", "its files")]))
-            await desk.settle()
             return first, _behind(desk)
 
     solid, stacked = await backgrounds(False)
@@ -184,8 +182,7 @@ async def test_the_browser_has_no_terminal_to_show(tmp_path: Path) -> None:
         assert "#2e3440" in _behind(desk)
 
     async with _themed(tmp_path, "terminal", see_through=True, kind=BrowserDesk) as desk:
-        await desk.settle()
-        assert desk.app.current_theme == DESK_THEME
+        await desk.until(lambda: desk.app.current_theme == DESK_THEME, "the default theme")
         # The terminal may well have its theme, so this is not a mistake to tell of.
         assert not desk.sees("This terminal")
         assert "#0e1017" in _behind(desk)

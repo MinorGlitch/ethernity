@@ -184,7 +184,6 @@ async def test_a_review_after_leaving_out_waits_until_a_count_says_it_fits(
         await backup.wait_to_see("6 PDFs, counting pages")
         assert not backup.sees("Review pages")
         await backup.press("r")
-        await backup.desk.settle()
         assert backup.host.reviews == 0
 
         count.finish(1)

@@ -171,7 +171,6 @@ async def test_a_dialog_that_closes_itself_while_too_small_leaves_the_message() 
 
         dialog.job_may_end.set()
         await opened.app.workers.wait_for_complete()
-        await opened.settle()
         assert _words(opened)[0] == MESSAGE
         assert len(_words(opened)) == 3
         await opened.type("lost")
@@ -216,8 +215,7 @@ async def test_a_full_screen_that_closes_itself_while_too_small_leaves_the_messa
         later = Form()
         await opened.show(later)
         await opened.resize(80, 24)
-        later.dismiss()
-        await opened.settle()
+        await later.dismiss()
         assert opened.sees(MESSAGE)
 
         await opened.resize(120, 36)

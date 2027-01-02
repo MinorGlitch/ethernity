@@ -41,11 +41,6 @@ from ethernity.jobs.shared import events as job_events
 from ethernity.jobs.shared.backup_facts import BackupResult
 from ethernity.jobs.shared.documents import DocumentKind
 from ethernity.jobs.shared.events import Phase, report
-from ethernity.publication import (
-    create_sibling_staging_dir,
-    discard_staging_directory,
-    promote_staged_directory,
-)
 from tests.support.cells import HeldClock
 from tests.support.desk import Desk, OpenDialog, open_desk
 from tests.support.samples import ARCHIVE
@@ -107,7 +102,7 @@ def blank_pdf(path: Path, pages: int) -> None:
 
 
 class HeldRun:
-    """A backup that writes real files, and goes on to a point only when the test lets it.
+    """A sequence of progress reports that goes on only when the test lets it.
 
     The points are "reading", "encrypting", "drawing", then "begin 1", "drawn 1" and "checked 1"
     for each PDF, then "testing", "saving" and "end".
@@ -185,30 +180,24 @@ class HeldRun:
         else:
             folder = state.destination().parent
         place = folder / "backup-0123456789abcdef"
-        staging = create_sibling_staging_dir(place)
-        documents = iter(self._documents)
+        for point, messages in self._script.items():
+            self.wait_at(point)
+            if point == "testing":
+                for warning in self.warnings:
+                    report(warning)
+            if point == "saving":
+                report(job_events.Destination(place))
+                job_events.emit_finalizing()
+            for event in messages:
+                report(event)
+
+        # The desk inspects saved PDFs to count pages and detect missing documents.
+        place.mkdir()
         paths: dict[DocumentKind, list[Path]] = {}
-        try:
-            for point, events in self._script.items():
-                self.wait_at(point)
-                if point.startswith("drawn"):
-                    made = next(documents)
-                    path = place / f"{point}.pdf"
-                    blank_pdf(staging / path.name, made.pages or 1)
-                    paths.setdefault(made.kind, []).append(path)
-                if point == "testing":
-                    for warning in self.warnings:
-                        report(warning)
-                if point == "saving":
-                    report(job_events.Destination(place))
-                    job_events.emit_finalizing()
-                for event in events:
-                    report(event)
-            promote_staged_directory(staging, place)
-        finally:
-            # A run that was stopped or failed cleans up. After saving there is nothing left here.
-            if staging.exists():
-                discard_staging_directory(staging)
+        for number, made in enumerate(self._documents, 1):
+            path = place / f"drawn {number}.pdf"
+            blank_pdf(path, made.pages or 1)
+            paths.setdefault(made.kind, []).append(path)
         fingerprint = bytes.fromhex(FINGERPRINT)
         result = self.afterwards(
             BackupResult(
@@ -396,12 +385,12 @@ class OpenRun(OpenDialog):
         return any(not start.disabled and str(start.label) in self.desk.text for start in starts)
 
     def press_enter_with_the_focus(self) -> None:
-        """Press enter at the moment when a button gets the focus, before it is drawn."""
+        """Press Enter once when Create gets focus, before it is drawn."""
         # Textual stops a key that was made while a screen handles something of its own.
         key = events.Key("enter", None)
 
         def enter(focused: Widget | None) -> None:
-            if isinstance(focused, Answer):
+            if not self.enters and isinstance(focused, Answer) and focused.act == "create":
                 self.enters += 1
                 self.host.post_message(key)
 

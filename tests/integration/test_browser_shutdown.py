@@ -70,6 +70,9 @@ async def test_leaving_browser_mode_finishes_the_write_first(
                 ending_task = tasks.create_task(service.closed.wait())
             else:
                 ending_task = tasks.create_task(runner.cleanup())
+            async with asyncio.timeout(10):
+                while not (tmp_path / "told-by-server").exists():
+                    await asyncio.sleep(0.02)
             # Stay well past every timeout that would terminate the app.
             await asyncio.wait({ending_task}, timeout=STOP_TIMEOUT * 10)
             assert not ending_task.done()
@@ -93,11 +96,14 @@ async def test_quit_key_closes_only_its_own_browser_session(browser_mode) -> Non
     ):
         await expect_screen(first, "Turn files into pages")
         await expect_screen(second, "Turn files into pages")
-        services = set(server.services)
+        assert len(server.services) == 2
         await first.send_json(["stdin", "q"])
         async with asyncio.timeout(10):
+            while not first.closed:
+                await first.receive()
             while len(server.services) == 2:
                 await asyncio.sleep(0.02)
-        assert server.services < services
-        assert not second.closed
+        assert len(server.services) == 1
+        await second.send_json(["stdin", "\r"])
+        await expect_screen(second, "more options")
         assert not server.quit_requested.is_set()

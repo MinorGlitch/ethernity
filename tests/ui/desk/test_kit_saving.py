@@ -56,7 +56,6 @@ async def test_a_name_that_is_no_pdf_is_refused_with_a_way_to_change_it(tmp_path
         await kit.name_the_file("kit.txt")
         await kit.wait_to_see("Can't save here", "Use a .pdf file name.", "Change folder")
         await kit.press("r")
-        await kit.desk.settle()
         assert kit.desk.open_task == "kit"
 
 

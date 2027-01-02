@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,7 +19,7 @@ from ethernity.app.desk.opening.backup_snapshot import (
 )
 from ethernity.app.desk.opening.sheets import CheckedSheet
 from tests.support.backups import small_backup
-from tests.support.desk import Host
+from tests.support.desk import ScreenHost
 from tests.support.opened_backup import (
     PAGES_MISSING,
     MadeUp,
@@ -33,7 +33,7 @@ from tests.support.opened_backup import (
     steps_of,
 )
 from tests.support.samples import ARCHIVE, LARGE_WINDOW, SECRET, SMALLEST_WINDOW, USUAL_WINDOW, Size
-from tests.support.snapshots import Picture, photograph
+from tests.support.snapshots import Scene, Take
 from tests.visual.setup import pictured_restore
 
 PAGES = BackupSource("folder", (ARCHIVE / "backup-8d44f129",))
@@ -47,8 +47,6 @@ WRONG_PAGE = OpenProblem(
 
 # Every page as a photo of its own, all read.
 STEPS = tuple(steps_of(photos()))
-
-Take = Callable[[Size], Awaitable[str]]
 
 
 class ToldPhotos(MadeUp):
@@ -74,7 +72,7 @@ async def _pictured(
     """An opened backup. ``sheets`` are the files that were loaded as its sheets before."""
 
     options = {"read": MadeUp(*found or [open_snapshot()]), "source": PAGES} | options
-    host = Host()
+    host = ScreenHost()
     if sheets:
         host.opened_backup.load(options.pop("source"))
         host.opened_backup.add_sheets(sheets)
@@ -88,47 +86,47 @@ async def _pictured(
 
 
 def _shows(*words: str, found: Any = None, **options: Any) -> Take:
-    async def take(size: Size) -> str:
-        async with _pictured(size, *([found] if found else []), **options) as opened:
+    async def take(scene: Scene) -> list[str]:
+        async with _pictured(scene.size, *([found] if found else []), **options) as opened:
             await opened.wait_to_see(*words)
-            return await photograph(opened.desk)
+            return await scene.capture(opened.desk)
 
     return take
 
 
-async def _ready_to_restore(size: Size) -> str:
+async def _ready_to_restore(scene: Scene) -> list[str]:
     """The versions of a backup, with a folder to restore to that can be made."""
 
-    async with pictured_restore(size, open_snapshot()) as desk:
+    async with pictured_restore(scene.size, open_snapshot()) as desk:
         await desk.wait_to_see("newest you loaded", "Restore files  r")
-        return await photograph(desk.desk)
+        return await scene.capture(desk.desk)
 
 
-async def _reading(size: Size) -> str:
+async def _reading(scene: Scene) -> list[str]:
     """Four photos were read, the fifth is being read, and three wait."""
 
     steps = STEPS[: 1 + 2 * 4 + 1]
     read = ToldPhotos(steps, open_snapshot(), held=True)
-    async with _pictured(size, read=read) as opened:
+    async with _pictured(scene.size, read=read) as opened:
         try:
             await opened.wait_to_see("Still reading it", "36 of 70 codes")
-            return await photograph(opened.desk, at_work=["reading"])
+            return await scene.capture(opened.desk, at_work=["reading"])
         finally:
             read.end.set()
 
 
-async def _unlocking(size: Size) -> str:
+async def _unlocking(scene: Scene) -> list[str]:
     """The passphrase was typed, and the key is computed."""
 
     read = ToldPhotos(STEPS, _one_document(), open_snapshot(documents=1))
-    async with _pictured(size, read=read) as opened:
+    async with _pictured(scene.size, read=read) as opened:
         await opened.wait_to_see("No shards yet")
         read.end.clear()
         try:
             await opened.type_passphrase(SECRET)
             opened.tell_unlocking(_one_document())
             await opened.wait_to_see("Unlocking it", "slow on purpose")
-            return await photograph(opened.desk, at_work=["reading"])
+            return await scene.capture(opened.desk, at_work=["reading"])
         finally:
             read.end.set()
 
@@ -145,10 +143,17 @@ def _locked(*found: CheckedSheet, words: Sequence[str], sheets: Sequence[Path] =
 
 def _pages_missing(steps: Sequence[OpenStep], *words: str) -> Take:
     failed = _one_document(phase="failed", problem=PAGES_MISSING)
-    return _shows(*words, read=ToldPhotos(steps, failed))
+
+    async def take(scene: Scene) -> list[str]:
+        async with _pictured(scene.size, read=ToldPhotos(steps, failed)) as opened:
+            await opened.wait_to_see(*words)
+            assert opened.panel == "papers"
+            return await scene.capture(opened.desk)
+
+    return take
 
 
-async def _wrong_passphrase(size: Size) -> str:
+async def _wrong_passphrase(scene: Scene) -> list[str]:
     def read(reading: BackupReading) -> OpenBackupSnapshot:
         if reading.passphrase is None:
             return locked_snapshot()
@@ -157,107 +162,98 @@ async def _wrong_passphrase(size: Size) -> str:
         found = read_backup(BackupReading(source, reading.passphrase))
         return locked_snapshot(problem=found.problem)
 
-    async with _pictured(size, read=read) as opened:
+    async with _pictured(scene.size, read=read) as opened:
         await opened.wait_to_see("signed, locked")
         await opened.type_passphrase("a " * 22 + SECRET)
         await opened.wait_to_see("You typed 23 words", "esc close")
-        return await photograph(opened.desk)
+        return await scene.capture(opened.desk)
 
 
 def _fingerprint(typed: str, words: str) -> Take:
-    async def take(size: Size) -> str:
-        async with _pictured(size, task="add_files") as opened:
+    async def take(scene: Scene) -> list[str]:
+        async with _pictured(scene.size, task="add_files") as opened:
             await opened.wait_to_see("Did you ever print")
             await opened.press("f")
             await opened.wait_to_see("Not checked yet.")
             await opened.type(typed)
             await opened.wait_to_see(words)
-            return await photograph(opened.desk)
+            return await scene.capture(opened.desk)
 
     return take
 
 
-async def _pasting(size: Size) -> str:
-    async with _pictured(size, source=None) as opened:
+async def _pasting(scene: Scene) -> list[str]:
+    async with _pictured(scene.size, source=None) as opened:
         await opened.press("t")
         await opened.wait_to_see("Type or paste the text")
         await opened.type("=== MAIN FRAME ===")
-        return await photograph(opened.desk)
+        return await scene.capture(opened.desk)
 
 
-PICTURES = [
-    *(
-        Picture("open-nothing", size, _shows("Open a folder, scans or PDFs", source=None))
-        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
+SCENES = [
+    Scene(
+        "open-nothing",
+        _shows("Open a folder, scans or PDFs", source=None),
+        (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW),
     ),
-    Picture("open-reading", USUAL_WINDOW, _reading),
-    *(
-        Picture("open-locked", size, _locked(sheet(1), words=["1 of 2 shards", "Backup 8 pages"]))
-        for size in (USUAL_WINDOW, LARGE_WINDOW)
+    Scene("open-reading", _reading),
+    Scene(
+        "open-locked",
+        _locked(sheet(1), words=["1 of 2 shards", "Backup 8 pages"]),
+        (USUAL_WINDOW, LARGE_WINDOW),
     ),
-    Picture(
-        "open-no-shards", USUAL_WINDOW, _locked(words=["any shard", "The first one shows how many"])
-    ),
-    Picture(
+    Scene("open-no-shards", _locked(words=["any shard", "The first one shows how many"])),
+    Scene(
         "open-many-shards",
-        USUAL_WINDOW,
         _locked(
             *(sheet(number, needed=12, total=20) for number in (1, 2, 3)),
             words=["3 of 12 shards", "9 more"],
         ),
     ),
     *(
-        Picture(
+        Scene(
             "open-wrong-sheet",
-            size,
             _locked(
                 sheet(1),
                 OTHER_SHEET,
                 words=[why, "1 of 2 shards"],
                 sheets=[Path("other.png")],
             ),
+            (size,),
         )
         for size, why in ((USUAL_WINDOW, "Another backup"), (LARGE_WINDOW, "From another backup"))
     ),
-    Picture("open-unlocking", USUAL_WINDOW, _unlocking),
-    Picture(
+    Scene("open-unlocking", _unlocking),
+    Scene(
         "open-missing-page",
-        USUAL_WINDOW,
         _pages_missing(tuple(steps_of(photos(without=[4]))), "Page 4 is missing", "Add page 4"),
     ),
-    Picture(
+    Scene(
         "open-partly-read",
-        USUAL_WINDOW,
         _pages_missing(
             tuple(steps_of(photos(partly={4: 7}))), "7 of 9", "Some codes could not be read"
         ),
     ),
-    Picture(
+    Scene(
         "open-wrong-page",
-        USUAL_WINDOW,
         _shows("Type its text", found=locked_snapshot(phase="failed", problem=WRONG_PAGE)),
     ),
-    Picture("open-wrong-passphrase", USUAL_WINDOW, _wrong_passphrase),
-    *(
-        Picture("open-versions", size, _ready_to_restore)
-        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
+    Scene("open-wrong-passphrase", _wrong_passphrase),
+    Scene("open-versions", _ready_to_restore, (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)),
+    Scene(
+        "open-question",
+        _shows("Did you ever", "Not sure", task="add_files"),
+        (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW),
     ),
-    *(
-        Picture("open-question", size, _shows("Did you ever", "Not sure", task="add_files"))
-        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
-    ),
-    Picture(
+    Scene(
         "open-refused",
-        USUAL_WINDOW,
         _shows(
             "Load signing-key shards",
             found=open_snapshot(sealed=True),
             task="replace_recovery_docs",
         ),
     ),
-    Picture("open-fingerprint", USUAL_WINDOW, _fingerprint(fingerprint_of(2)[:12], "12 of 64")),
-    Picture(
-        "open-wrong-fingerprint", USUAL_WINDOW, _fingerprint("ab" * 32, "Enter lets you load it")
-    ),
-    Picture("open-paste", USUAL_WINDOW, _pasting),
+    Scene("open-fingerprint", _fingerprint(fingerprint_of(2)[:12], "12 of 64")),
+    Scene("open-wrong-fingerprint", _fingerprint("ab" * 32, "Enter lets you load it")),
+    Scene("open-paste", _pasting),
 ]

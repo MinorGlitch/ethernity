@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, chdir
 from dataclasses import replace
 from functools import partial
@@ -27,8 +27,9 @@ from tests.support.screens import (
     saved_pdfs,
     scan_of,
 )
-from tests.support.snapshots import Picture, photograph
+from tests.support.snapshots import Scene, Take
 from tests.support.waiting import wait_for_the_test
+from tests.visual.setup import select_scan
 
 _SCAN = "scan-of-monday.pdf"
 _GUIDE = BACKUP.with_name("recovery_document.pdf")
@@ -43,50 +44,53 @@ async def _page_dialog(
     papers = papers_of(1, 2)
     papers = replace(papers, backup=replace(papers.backup, pages=backup_pages))
     with TemporaryDirectory() as folder, chdir(folder):
-        scan_of(Path(folder) / _SCAN, *pages)
+        scan = Path(folder) / _SCAN
+        if pages:
+            scan_of(scan, *pages)
+        else:
+            # When the test supplies the result, only the file picker needs the scan.
+            scan.touch()
         async with open_check(papers=papers, size=size) as dialog:
             # From the start, so that no code is on its way to its colour, and the light stands.
             dialog.host.animation_level = "none"
             yield dialog
 
 
-async def _asking(size: Size) -> str:
-    async with open_check(papers=papers_of(1, 2), size=size) as dialog:
+async def _asking(scene: Scene) -> list[str]:
+    async with open_check(papers=papers_of(1, 2), size=scene.size) as dialog:
         await dialog.wait_to_see("What do you want to test?")
-        return await photograph(dialog.desk)
+        return await scene.capture(dialog.desk)
 
 
-async def _asking_for_pdfs(size: Size) -> str:
-    async with open_check(papers=papers_of(1, 2, 3), size=size) as dialog:
+async def _asking_for_pdfs(scene: Scene) -> list[str]:
+    async with open_check(papers=papers_of(1, 2, 3), size=scene.size) as dialog:
         await dialog.wait_to_see("All the new PDFs")
         await dialog.press("down")
         await dialog.wait_to_see("Shard 3")
-        return await photograph(dialog.desk)
+        return await scene.capture(dialog.desk)
 
 
-def _page(
-    words: str, *pages: tuple[Path, int], backup_pages: int = 10
-) -> Callable[[Size], Awaitable[str]]:
-    async def take(size: Size) -> str:
-        async with _page_dialog(size, *pages, backup_pages=backup_pages) as dialog:
-            await dialog.test_a_page(_SCAN)
+def _page(words: str, *pages: tuple[Path, int], backup_pages: int = 10) -> Take:
+    async def take(scene: Scene) -> list[str]:
+        async with _page_dialog(scene.size, *pages, backup_pages=backup_pages) as dialog:
+            await select_scan(dialog, Path.cwd() / _SCAN)
             await dialog.wait_to_see(words)
-            return await photograph(dialog.desk)
+            return await scene.capture(dialog.desk)
 
     return take
 
 
-def _answered(answer: PageTest, backup_pages: int = 10) -> Callable[[Size], Awaitable[str]]:
+def _answered(answer: PageTest, backup_pages: int = 10) -> Take:
     """The dialog after a scan with this in it, which no small PDF of the tests has."""
 
-    async def take(size: Size) -> str:
+    async def take(scene: Scene) -> list[str]:
         with mock.patch.object(check_dialog, "check_page", lambda _scan, _request: answer):
-            return await _page(answer.title, (BACKUP, 1), backup_pages=backup_pages)(size)
+            return await _page(answer.title, backup_pages=backup_pages)(scene)
 
     return take
 
 
-async def _reading(size: Size) -> str:
+async def _reading(scene: Scene) -> list[str]:
     go_on = threading.Event()
 
     def held(_scan: Path, _request: object) -> PageTest:
@@ -94,11 +98,11 @@ async def _reading(size: Size) -> str:
         return _BAD
 
     with mock.patch.object(check_dialog, "check_page", held):
-        async with _page_dialog(size, (BACKUP, 3)) as dialog:
+        async with _page_dialog(scene.size) as dialog:
             try:
-                await dialog.test_a_page(_SCAN)
+                await select_scan(dialog, Path.cwd() / _SCAN)
                 await dialog.wait_to_see("Testing the page", "esc stop")
-                picture = await photograph(dialog.desk, at_work=["check"])
+                picture = await scene.capture(dialog.desk, at_work=["check"])
             finally:
                 go_on.set()
             await dialog.wait_to_see(_BAD.title)
@@ -106,38 +110,40 @@ async def _reading(size: Size) -> str:
 
 
 async def _pdfs(
-    words: str, error: Exception | None, size: Size, sheets: tuple[int, ...] = (1, 2, 3)
-) -> str:
+    words: str, error: Exception | None, scene: Scene, sheets: tuple[int, ...] = (1, 2, 3)
+) -> list[str]:
     with Check.in_place_of_the_real_one() as check:
         check.error = error
         check.sheets = sheets[:2]
-        async with open_check(papers=papers_of(*sheets), size=size) as dialog:
+        async with open_check(papers=papers_of(*sheets), size=scene.size) as dialog:
             dialog.host.animation_level = "none"
             await dialog.test_the_pdfs()
             await dialog.wait_to_see(words)
-            return await photograph(dialog.desk)
+            return await scene.capture(dialog.desk)
 
 
-async def _broken(size: Size) -> str:
+async def _broken(scene: Scene) -> list[str]:
     """PDFs that can't open the backup: the real test finds that one shard is too few."""
 
-    async with open_check(lambda: saved_pdfs(sheets=1), papers=papers_of(1), size=size) as dialog:
+    async with open_check(
+        lambda: saved_pdfs(sheets=1), papers=papers_of(1), size=scene.size
+    ) as dialog:
         dialog.host.animation_level = "none"
         await dialog.test_the_pdfs()
         await dialog.wait_to_see("The test failed", "It takes 2 shards")
-        return await photograph(dialog.desk)
+        return await scene.capture(dialog.desk)
 
 
-async def _testing(size: Size) -> str:
+async def _testing(scene: Scene) -> list[str]:
     with Check.in_place_of_the_real_one() as check:
         check.sheets = (1,)
-        async with open_check(papers=papers_of(1, 2, 3), size=size) as dialog:
+        async with open_check(papers=papers_of(1, 2, 3), size=scene.size) as dialog:
             # From the start, so that the light never moves.
             dialog.host.animation_level = "none"
             with check.held():
                 await dialog.test_the_pdfs()
                 await dialog.wait_to_see("Testing the PDFs", "✓ Shard 1", "esc stop")
-                picture = await photograph(dialog.desk, at_work=["check"])
+                picture = await scene.capture(dialog.desk, at_work=["check"])
             await dialog.wait_to_see("The PDFs open the backup")
             return picture
 
@@ -179,50 +185,26 @@ def _many(pages: int, bad: tuple[int, ...]) -> PageTest:
 _TEN, _HUNDREDS = _many(10, (4,)), _many(335, (12, 118))
 _NEEDS_PASSPHRASE = GeneratedRecoveryPassphraseRequired("Enter it")
 
-PICTURES = [
-    *(
-        Picture("check-asking", size, _asking)
-        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
+SCENES = [
+    Scene("check-asking", _asking, (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)),
+    Scene("check-page-good", _page("This page is good", (BACKUP, 3)), (USUAL_WINDOW, LARGE_WINDOW)),
+    Scene("check-pages-mixed", _SEVERAL, (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)),
+    Scene("check-page-bad", _answered(_BAD), (USUAL_WINDOW, SMALLEST_WINDOW, DOUBLE_WINDOW)),
+    Scene("check-pages-ten", _answered(_TEN)),
+    Scene("check-pages-many", _answered(_HUNDREDS, 335), (USUAL_WINDOW, SMALLEST_WINDOW)),
+    Scene("check-no-codes", _page("No codes found", (_GUIDE, 1))),
+    Scene("check-other-backup", _page("not of the new PDFs", (OTHER_BACKUP, 1))),
+    Scene("check-reading", _reading),
+    Scene("check-asking-pdfs", _asking_for_pdfs),
+    Scene("check-testing", _testing),
+    Scene(
+        "check-pdfs-good",
+        partial(_pdfs, "The PDFs open the backup", None),
+        (USUAL_WINDOW, SMALLEST_WINDOW),
     ),
-    *(
-        Picture("check-page-good", size, _page("This page is good", (BACKUP, 3)))
-        for size in (USUAL_WINDOW, LARGE_WINDOW)
-    ),
-    *(
-        Picture("check-pages-mixed", size, _SEVERAL)
-        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)
-    ),
-    *(
-        Picture("check-page-bad", size, _answered(_BAD))
-        for size in (USUAL_WINDOW, SMALLEST_WINDOW, DOUBLE_WINDOW)
-    ),
-    Picture("check-pages-ten", USUAL_WINDOW, _answered(_TEN)),
-    *(
-        Picture("check-pages-many", size, _answered(_HUNDREDS, 335))
-        for size in (USUAL_WINDOW, SMALLEST_WINDOW)
-    ),
-    Picture("check-no-codes", USUAL_WINDOW, _page("No codes found", (_GUIDE, 1))),
-    Picture("check-other-backup", USUAL_WINDOW, _page("not of the new PDFs", (OTHER_BACKUP, 1))),
-    Picture("check-reading", USUAL_WINDOW, _reading),
-    Picture("check-asking-pdfs", USUAL_WINDOW, _asking_for_pdfs),
-    Picture("check-testing", USUAL_WINDOW, _testing),
-    *(
-        Picture("check-pdfs-good", size, partial(_pdfs, "The PDFs open the backup", None))
-        for size in (USUAL_WINDOW, SMALLEST_WINDOW)
-    ),
-    Picture(
-        "check-pdfs-phrase",
-        USUAL_WINDOW,
-        partial(_pdfs, "The PDFs open the backup", None, sheets=()),
-    ),
-    Picture("check-pdfs-broken", USUAL_WINDOW, _broken),
+    Scene("check-pdfs-phrase", partial(_pdfs, "The PDFs open the backup", None, sheets=())),
+    Scene("check-pdfs-broken", _broken),
     # The disk failed here, so this says nothing about the PDFs.
-    Picture(
-        "check-pdfs-failed", USUAL_WINDOW, partial(_pdfs, "The test failed", OSError("Not there"))
-    ),
-    Picture(
-        "check-passphrase",
-        USUAL_WINDOW,
-        partial(_pdfs, "needs the passphrase", _NEEDS_PASSPHRASE, sheets=()),
-    ),
+    Scene("check-pdfs-failed", partial(_pdfs, "The test failed", OSError("Not there"))),
+    Scene("check-passphrase", partial(_pdfs, "needs the passphrase", _NEEDS_PASSPHRASE, sheets=())),
 ]

@@ -188,6 +188,7 @@ def test_a_counting_error_blocks_until_the_count_succeeds() -> None:
 
 
 @pytest.mark.slow
+@pytest.mark.usefixtures("reuse_qr_images")
 @pytest.mark.parametrize("level", ("Q", "H"))
 def test_a_kit_with_high_qr_correction_is_counted(tmp_path: Path, level: str) -> None:
     settings = tmp_path / "config.toml"
@@ -243,6 +244,7 @@ def test_the_last_look_leaves_the_words_about_the_old_file_to_the_story(tmp_path
 
 
 @pytest.mark.slow
+@pytest.mark.usefixtures("reuse_qr_images")
 @pytest.mark.parametrize("variant", ("lean", "scanner"))
 def test_counted_kit_matches_the_files_created(tmp_path: Path, variant: KitVariant) -> None:
     pdf = tmp_path / "new" / "my.kit.pdf"

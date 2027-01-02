@@ -19,11 +19,6 @@ from tests.support.desk import some_records
 from tests.support.runs import PASSPHRASE, HeldRun, backup_job, held_backup, open_run
 
 
-def saved(tmp_path: Path) -> list[str]:
-    """What is in the folder that the backup saves in, hidden files too."""
-    return [path.name for path in (tmp_path / "paper").iterdir()]
-
-
 async def test_keys_help_and_home_do_nothing_during_a_run(tmp_path: Path) -> None:
     async with open_run(held_backup(some_records(tmp_path))) as run:
         await run.wait_for_look()
@@ -33,14 +28,13 @@ async def test_keys_help_and_home_do_nothing_during_a_run(tmp_path: Path) -> Non
         await run.go_on_to("begin 1", "Backup PDF, preparing")
         assert run.footer == ["stop"]
         await run.press("question_mark", "n", "r", "m", "w", "q", "enter", "ctrl+p", "tab", "enter")
-        await run.desk.settle()
         assert run.host.asked_for_help == 1
         assert run.sees("Making your backup", "Backup PDF, preparing")
         assert len(run.run.states) == 1
         assert not run.answers
 
 
-async def test_stopping_before_saving_leaves_no_documents(tmp_path: Path) -> None:
+async def test_stopping_clears_the_papers_and_waits_for_the_worker(tmp_path: Path) -> None:
     async with open_run(held_backup(some_records(tmp_path))) as run:
         await run.start()
         await run.go_on_to("drawn 1", "Backup PDF, checking")
@@ -48,7 +42,6 @@ async def test_stopping_before_saving_leaves_no_documents(tmp_path: Path) -> Non
         await run.go_on_to("drawn 2", "Recovery guide, checking")
         assert run.papers == ["checked", "checking", *["empty"] * 4]
         assert run.number == ["1"]
-        assert saved(tmp_path) != []
         report = run.host.progress
         assert report is not None
         await run.press("escape")
@@ -63,12 +56,11 @@ async def test_stopping_before_saving_leaves_no_documents(tmp_path: Path) -> Non
 
         # The screen stays until the thread has cleaned up.
         await run.press("escape")
-        await run.desk.settle()
         assert run.host.busy
         assert not run.answers
 
         await run.go_on_to("checked 2", "Stopped")
-        assert saved(tmp_path) == []
+        assert run.host.result is None
         assert not run.host.busy
         await run.press("escape")
         ending, act = await run.answer()
@@ -115,7 +107,7 @@ async def test_stop_is_off_while_saving_and_says_so(tmp_path: Path, report_was_l
         await run.wait_to_see("Making your backup", "Saving. This can't be stopped now.")
         assert (run.host.said_when_stopped is not None) == report_was_late
         await run.go_on_to("end", "Your backup is ready")
-        assert saved(tmp_path) == ["backup-0123456789abcdef"]
+        assert run.host.result is not None
 
 
 async def test_an_error_becomes_an_ending_without_the_passphrase(tmp_path: Path) -> None:
@@ -126,7 +118,7 @@ async def test_an_error_becomes_an_ending_without_the_passphrase(tmp_path: Path)
         run.run.error = LookupError(f"no such word in {PASSPHRASE}")
         await run.go_on_to("end", "Your backup was not made")
         assert not run.host.busy
-        assert saved(tmp_path) == []
+        assert run.host.result is None
         await run.press("escape")
         ending, act = await run.answer()
         assert (ending.kind, act) == ("failed_before_saving", "go_back")
@@ -150,7 +142,7 @@ def test_a_fault_of_the_desk_does_not_become_an_ending(tmp_path: Path) -> None:
     reviewed = ReviewedTask.capture(job.state)
     with worker.held_job(), pytest.raises(LookupError, match="a fault of the desk"):
         run_to_ending(job, reviewed, ExecutionControl(), show)
-    assert saved(tmp_path) == []
+    assert len(worker.states) == 1
 
 
 async def test_a_run_ends_behind_a_question(tmp_path: Path) -> None:
@@ -171,13 +163,15 @@ async def test_closing_the_window_waits_for_the_run(tmp_path: Path, cancel: bool
         await run.start()
         await run.go_on_to("drawn 2", "Recovery guide, checking")
         run.host.post_message(DesktopShutdownRequested(cancel_write=cancel))
-        await run.desk.settle()
+        await run.desk.until(lambda: run.host.screen.disabled, "shutdown to lock the screen")
         assert run.host.busy
         assert not run.desk.closed
         run.run.release()
         await run.desk.until(lambda: run.desk.closed, "the window to close")
         assert not run.host.busy
-        assert saved(tmp_path) == ([] if cancel else ["backup-0123456789abcdef"])
+        (control,) = run.host.controls
+        assert control.cancel_requested is cancel
+        assert (run.host.result is None) is cancel
 
 
 async def test_many_papers_can_be_scrolled_during_the_look(tmp_path: Path) -> None:

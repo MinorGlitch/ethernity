@@ -53,12 +53,11 @@ from tests.support.opened_backup import (
     open_backup,
     open_snapshot,
 )
-from tests.support.runs import blank_pdf
+from tests.support.runs import FINGERPRINT, blank_pdf
 from tests.support.waiting import wait_for_the_test
 
 # The folder of the update, for a backup whose fingerprint starts with ID.
 UPDATE_FOLDER = f"backup-{ID}-update-03"
-FINGERPRINT = "5ad07c13e96b4f2288c1d0b7f3a6915e4c7be2190ad86f35b1e47092cd58a3f6"
 _PAGES: Mapping[DocumentKind, int] = {"backup": 5, "guide": 2, "sheet": 1}
 
 Count = Callable[[AddFilesRequest, OpenBackupSnapshot, UpdateCount], UpdateCount]
@@ -83,70 +82,62 @@ def made_up_update_count(
     return replace(measured, plan=replace(plan, documents=documents, exact=True))
 
 
-def _draw(kind: DocumentKind, number: int, total: int) -> None:
-    """Report what the core does when it has drawn a PDF and checked it."""
-
-    report(PageDrawn(kind, _PAGES[kind], _PAGES[kind]))
-    report(DocumentDone(kind, number, total))
+def _draw_sheets(count: int) -> None:
+    report(Phase.OUTPUT)
+    if count:
+        report(Phase.RENDER)
+    for number in range(1, count + 1):
+        report(PageDrawn("sheet", 1, 1))
+        report(DocumentDone("sheet", number, 3, number, 3))
 
 
 def update_saved_at_once(
-    state: AddFilesRequest, folder: Path | None = None
+    state: AddFilesRequest, *, folder: Path | None = None
 ) -> update_job.AddFilesExecutionResult:
-    """A run that saves blank PDFs for an update and its sheets.
-
-    ``folder`` is where they are in fact, when the one on screen is on no disk.
-    """
-
+    """Supply the two counted PDFs of an update, before any work on optional shards."""
     folder = folder or state.output_dir
     assert folder is not None
     report(Destination(folder))
-    report(Phase.PREPARE)
     report(Phase.RENDER)
-    planned = update_documents(state).documents
-    for number, made in enumerate(planned, start=1):
-        _draw(made.kind, number, len(planned))
+    report(PageDrawn("backup", 5, 5))
+    report(PageDrawn("guide", 2, 2))
+    report(Phase.VALIDATE)
+    report(Phase.PUBLISH)
     emit_finalizing()
     folder.mkdir()
-    paths = []
-    for number, made in enumerate(planned):
-        path = folder / f"{number}-{made.kind}.pdf"
-        blank_pdf(path, _PAGES[made.kind])
-        paths.append(path)
-    update, guide, *sheets = paths
+    update, guide = folder / "0-backup.pdf", folder / "1-guide.pdf"
+    blank_pdf(update, 5)
+    blank_pdf(guide, 2)
     fingerprint = bytes.fromhex(FINGERPRINT)
     return update_job.AddFilesExecutionResult(
-        executed=PublishedExtensionResult(
+        PublishedExtensionResult(
             index=3,
             doc_id=fingerprint[:8],
             doc_hash=fingerprint,
             final_dir=folder,
             qr_document_path=update,
             recovery_document_path=guide,
-        ),
-        recovery_sheets=update_job.RecoverySheetCreationResult(
-            status="created" if sheets else "not_requested",
-            paths=tuple(sheets),
-        ),
+        )
     )
 
 
+def saved_with_sheets(state: AddFilesRequest) -> update_job.AddFilesExecutionResult:
+    made = update_saved_at_once(state)
+    folder = made.executed.final_dir
+    sheets = (
+        folder.with_name(f"{folder.name}-recovery-sheets")
+        / f"replacement-recovery-{FINGERPRINT[:16]}"
+    )
+    paths = _three_sheets(sheets)
+    return replace(made, recovery_sheets=update_job.RecoverySheetCreationResult("created", paths))
+
+
 def saved_without_sheets(
-    state: AddFilesRequest, folder: Path | None = None, *, drawn: int = 0
+    state: AddFilesRequest, *, folder: Path | None = None, drawn: int = 0
 ) -> update_job.AddFilesExecutionResult:
-    """A run that saves the update, and then can't make the new sheets.
-
-    ``drawn`` of them are drawn and checked before that. The core saves all sheets or none.
-    """
-
-    sheets = [made for made in update_documents(state).documents if made.kind == "sheet"]
-    alone = state.model_copy()
-    alone.create_recovery_sheets = False
-    made = update_saved_at_once(alone, folder)
-    report(Phase.OUTPUT)
-    for number in range(1, drawn + 1):
-        report(Phase.RENDER)
-        _draw("sheet", number, len(sheets))
+    """The update survived. None of the drawn sheets did."""
+    made = update_saved_at_once(state, folder=folder)
+    _draw_sheets(drawn)
     return replace(
         made,
         recovery_sheets=update_job.RecoverySheetCreationResult(status="failed", error="no ink"),
@@ -245,6 +236,7 @@ async def open_add(
     run: Callable[[AddFilesRequest], update_job.AddFilesExecutionResult] = update_saved_at_once,
     added: Sequence[Path] = (),
     animated: bool = True,
+    host: Host | None = None,
     **options: Any,
 ) -> AsyncIterator[AddDesk]:
     """Add files to a made-up backup that lies in ``folder``.
@@ -253,7 +245,7 @@ async def open_add(
     find no pages.
     """
 
-    host = Host()
+    host = host or Host()
     if not animated:
         host.animation_level = "none"
     with (
@@ -297,19 +289,25 @@ class HeldShardCount:
         return made_up_shard_count(state, sheets)
 
 
-def shards_saved_at_once(state: ReplacementRecoveryRequest) -> replacement.ReplacementResult:
-    """A run that saves three blank PDFs in no time."""
-    assert state.output_dir is not None
-    state.output_dir.mkdir()
-    paths = tuple(state.output_dir / f"shard-{number}.pdf" for number in (1, 2, 3))
+def _three_sheets(folder: Path) -> tuple[Path, ...]:
+    _draw_sheets(3)
+    report(Destination(folder))
+    emit_finalizing()
+    folder.mkdir(parents=True)
+    paths = tuple(folder / f"shard-{number}.pdf" for number in (1, 2, 3))
     for path in paths:
         blank_pdf(path, 1)
+    return paths
+
+
+def shards_saved_at_once(state: ReplacementRecoveryRequest) -> replacement.ReplacementResult:
+    assert state.output_dir is not None
     fingerprint = bytes.fromhex(FINGERPRINT)
     return replacement.ReplacementResult(
         doc_id=fingerprint[:8],
         doc_hash=fingerprint,
         output_dir=state.output_dir,
-        shard_paths=paths,
+        shard_paths=_three_sheets(state.output_dir),
         signing_key_shard_paths=(),
         signing_key_source="embedded signing seed",
     )
@@ -383,6 +381,7 @@ __all__ = [
     "open_add",
     "open_replace",
     "save_refused_at_the_end",
+    "saved_with_sheets",
     "saved_without_sheets",
     "shards_saved_at_once",
     "unreadable_codes",

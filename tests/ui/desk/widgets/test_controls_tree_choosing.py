@@ -27,8 +27,7 @@ async def test_facts_that_come_later_are_shown_and_lose_their_codes() -> None:
     async with stand(tree) as opened:
         assert not opened.desk.sees("PDFs")
         tree.facts = {"/r/new": "2 PDFs\x1b[31m"}
-        await opened.pilot.pause()
-        assert opened.desk.sees("2 PDFs\ufffd[31m")
+        await opened.wait_to_see("2 PDFs\ufffd[31m")
 
 
 async def test_enter_on_a_row_out_of_view_shows_it_and_only_the_next_enter_chooses_it() -> None:
@@ -54,8 +53,7 @@ async def test_the_screen_can_light_a_row_by_its_key() -> None:
 
     async with stand(tree) as opened:
         tree.light("/l/70")
-        await opened.pilot.pause()
-        assert opened.desk.sees("row-070")
+        await opened.wait_to_see("row-070")
         tree.light("/l/not-there")
         await opened.press("enter")
         assert [said.row.key for said in opened.screen.heard(FileTree.Chosen)] == ["/l/70"]

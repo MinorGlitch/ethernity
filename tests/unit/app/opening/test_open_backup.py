@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import sys
 import weakref
-from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -36,7 +35,7 @@ from ethernity.encoding.zbase32 import encode_zbase32
 from ethernity.extensions.recovery import ChainRecoveryResult
 from ethernity.formats.extension_mode import UpdateMode
 from ethernity.jobs.add_files.request import AddFilesRequest
-from ethernity.jobs.add_files.service import AddFilesAssessment, add_files
+from ethernity.jobs.add_files.service import AddFilesAssessment
 from ethernity.jobs.rebuild.request import RebuildRequest
 from ethernity.jobs.rebuild.service import rebuild
 from ethernity.jobs.replace.request import ReplacementRecoveryRequest
@@ -78,23 +77,6 @@ def scanned(tmp_path_factory: pytest.TempPathFactory) -> OpenBackup:
     folder = tmp_path_factory.mktemp("scanned") / "backup"
     write_scans(folder, will=backup.original.signed, sheet=backup.sheets()[:2])
     return load(BackupSource.from_paths([folder]), PASSPHRASE)
-
-
-@pytest.fixture(scope="module")
-def shared_wrong_sheet(tmp_path_factory: pytest.TempPathFactory) -> OpenBackup:
-    folder = tmp_path_factory.mktemp("wrong-sheet")
-    pages = write_scans(folder / "backup", will=small_backup().signed)
-    right = codes(folder, *small_backup().sheets()[:2], name="right.txt")
-    wrong = codes(folder, small_backup(seed=b"o" * 32).sheets()[0], name="wrong.txt")
-    return load(BackupSource.from_paths([pages]), None, right, wrong)
-
-
-@pytest.fixture
-def wrong_sheet(shared_wrong_sheet: OpenBackup) -> Iterator[OpenBackup]:
-    """Scanned pages, opened with two sheets while one of another backup is loaded too."""
-
-    yield shared_wrong_sheet
-    shared_wrong_sheet.forget_answer()
 
 
 def test_loading_signed_pages_goes_from_empty_to_reading_to_locked(tmp_path: Path) -> None:
@@ -778,35 +760,32 @@ def test_a_wrong_signing_key_sheet_among_the_pages_stops_only_new_sheets(
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize(
-    ("task", "make", "run"),
-    [
-        ("add_files", AddFilesRequest, add_files),
-        ("replace_recovery_docs", ReplacementRecoveryRequest, replace_recovery_docs),
-        ("rebuild", RebuildRequest, rebuild),
-    ],
-)
-def test_a_task_runs_with_a_wrong_sheet_loaded_beside_enough_right_ones(
-    tmp_path: Path, wrong_sheet: OpenBackup, task: OpenTask, make, run
-) -> None:
-    backup = wrong_sheet
-    assert backup.why_not(task) is None
-    if backup.asks_newest(task):
-        backup.say_newest_is_last()
-    state = make()
-    if task == "add_files":
-        new = tmp_path / "new.txt"
-        new.write_text("new", encoding="utf-8")
-        state.input_paths = [new]
-    state.output_dir = tmp_path / "out"
+def test_tasks_use_only_matching_sheets_when_a_foreign_one_is_also_loaded(tmp_path: Path) -> None:
+    pages = write_scans(tmp_path / "backup", will=small_backup().signed)
+    right = codes(tmp_path, *small_backup().sheets()[:2], name="right.txt")
+    wrong = codes(tmp_path, small_backup(seed=b"o" * 32).sheets()[0], name="wrong.txt")
+    backup = load(BackupSource.from_paths([pages]), None, right, wrong)
+    backup.say_newest_is_last()
 
-    backup.activate(task, state)
+    update = AddFilesRequest()
+    assert backup.why_not("add_files") is None
+    backup.activate("add_files", update)
+    assert update.inputs.source_paths == [pages]
+    assert update.inputs.recovery_payload_files == [right]
 
-    result = run(state)
-    if task == "add_files":
-        assert not result.partial
-    elif task == "rebuild":
-        result = result.backup
+    replacement = ReplacementRecoveryRequest()
+    assert backup.why_not("replace_recovery_docs") is None
+    backup.activate("replace_recovery_docs", replacement)
+    assert replacement.inputs.source_paths == [pages]
+    assert replacement.inputs.recovery_payload_files == [right]
+    assert replacement.signing_key_recovery_payload_files == []
+
+    state = RebuildRequest(output_dir=tmp_path / "out")
+    assert backup.why_not("rebuild") is None
+    backup.activate("rebuild", state)
+    assert state.backup_folder == pages and state.inputs.source_paths == []
+    assert state.inputs.recovery_payload_files == [right]
+    result = rebuild(state).backup
     assert result.output_paths and all(path.is_file() for path in result.output_paths)
 
 

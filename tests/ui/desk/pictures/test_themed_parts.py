@@ -238,7 +238,7 @@ async def test_a_list_of_ways_takes_the_colours_of_another_theme() -> None:
     async with stand(ways) as opened:
         desk = opened.desk
         ways.ways = (Way("open_files", "Open the files"), Way("add_sheets", "Add shards"))
-        await desk.settle()
+        await opened.wait_to_see("Open the files", "Add shards")
         await desk.press("tab", "down")
         for name in (*READY_MADE, palettes.USUAL):
             if name == palettes.USUAL:
@@ -259,10 +259,10 @@ async def test_the_words_of_the_commands_can_be_read(name: str) -> None:
         desk = opened.desk
         await _wear(desk, name)
         await desk.press("ctrl+p")
-        await desk.until(lambda: desk.sees("Search for commands", "Quit"), "the commands")
-        await desk.settle()
+        await desk.until(
+            lambda: desk.sees("Search for commands", "Close Ethernity"), "the commands"
+        )
         assert _contrast(*desk.colours_of("for commands")) >= 4.5
         assert _contrast(*desk.colours_of("Close Ethernity")) >= 4.5
         await desk.press("down")
-        await desk.settle()
         assert _contrast(*desk.colours_of("Close Ethernity")) >= 4.5

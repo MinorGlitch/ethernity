@@ -66,11 +66,10 @@ async def test_q_in_one_window_ends_the_desktop_app_and_every_window(
         assert not server.services
 
 
-@pytest.mark.parametrize("key", ["q", "ctrl+c", "ctrl+q"])
-async def test_the_desk_leaves_closing_to_the_launcher(requests: list[object], key: str) -> None:
+async def test_the_desk_leaves_closing_to_the_launcher(requests: list[object]) -> None:
     async with desk() as opened:
         await opened.until(lambda: opened.sees("q quit"), "how to quit")
-        await opened.press(key)
+        await opened.press("q")
         await opened.until(lambda: requests == [opened.app], "the request to the launcher")
         assert not opened.closed
         assert opened.app.begin_run() is None

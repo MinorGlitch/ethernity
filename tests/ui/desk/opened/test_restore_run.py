@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-import asyncio
 import errno
 from pathlib import Path
 
 import pytest
+from textual.widgets import Digits
 
 from ethernity.jobs.shared.notices import WorkflowNotice
 from ethernity.jobs.shared.recovery.service import RestoreResult
 from tests.support.commands import needs_folder_rights
 from tests.support.new_place_tasks import RestoreDesk, open_restore
-from tests.support.opened_backup import FILES, open_snapshot, with_files, with_versions
-from tests.support.samples import LARGE_WINDOW, MANY_FILES, SMALLEST_WINDOW
+from tests.support.opened_backup import FILES, open_snapshot, with_versions
+from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW
 
 UNSIGNED = open_snapshot(signatures="missing", unsigned=True)
 
@@ -131,17 +131,39 @@ async def test_an_ending_that_was_not_verified_after_all_says_so(
 
 async def test_clicks_on_the_words_of_the_run_leave_it_alone(tmp_path: Path) -> None:
     stage = "Prepare files"
-    async with open_restore(tmp_path, with_files(MANY_FILES)) as desk:
+    async with open_restore(tmp_path) as desk:
         await desk.start()
         await desk.wait_to_see("Restoring your files", stage)
         place = desk.place_of(stage)
-        # Each report writes the line anew, so a click can meet one that was just removed.
-        for number in range(1, len(MANY_FILES) + 1):
-            await asyncio.to_thread(desk.run.wait_before, f"written {number}")
-            assert desk.papers.done < number
-            desk.click_place(place)
+        label, _ = desk.host.get_widget_at(*place)
+
+        async def progress(done: int) -> None:
+            desk.run.go_on_to(f"written {done}")
+            await desk.desk.until(
+                lambda: (
+                    desk.papers.done == done
+                    and any(
+                        digit.is_on_screen and digit.value == str(done)
+                        for digit in desk.host.screen.query(Digits)
+                    )
+                    and desk.sees(stage, "of 3 files")
+                ),
+                f"{done} of 3 files",
+            )
+
+        desk.click_place(place)
+        # Hold the mouse down while the first report replaces the line underneath it.
+        await desk.desk.pilot.mouse_down(offset=place)
+        await progress(1)
+        assert not label.is_attached
+        assert desk.place_of(stage) == place
+        await desk.desk.pilot.mouse_up(offset=place)
+        desk.click_place(place)
+        await progress(2)
+        assert desk.papers.state == "running"
+        assert len(desk.run.restored) == 1
         await desk.end("Your files are back")
-        assert desk.papers.done == len(MANY_FILES)
+        assert desk.papers.done == len(FILES)
 
 
 async def test_files_that_nobody_could_verify_are_not_called_good(tmp_path: Path) -> None:

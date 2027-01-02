@@ -13,8 +13,7 @@ async def test_the_loud_button_shows_its_words_and_key_letter_by_letter() -> Non
     async with stand(button) as opened:
         assert opened.desk.sees("Save to [tax] [/]  r")
         button.words, button.shortcut = "Choose files", ""
-        await opened.pilot.pause()
-        assert opened.desk.sees("Choose files")
+        await opened.wait_to_see("Choose files")
         assert not opened.desk.sees("Save to")
 
 

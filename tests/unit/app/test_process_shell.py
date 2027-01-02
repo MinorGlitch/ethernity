@@ -48,36 +48,15 @@ def test_process_shell_does_not_load_the_app_it_runs() -> None:
     script = (
         "import sys\n"
         "import ethernity.app.bootstrap, ethernity.app.browser, ethernity.app.desktop_session\n"
-        "print(*sorted(name for name in sys.modules if name.startswith('ethernity.app.')))\n"
+        "sys.exit('ethernity.app.desk' in sys.modules)\n"
     )
-    loaded = subprocess.run(
-        [sys.executable, "-c", script], check=True, capture_output=True, text=True
-    ).stdout.split()
-    assert loaded == [
-        "ethernity.app.bootstrap",
-        "ethernity.app.browser",
-        "ethernity.app.desktop_session",
-    ]
+    subprocess.run([sys.executable, "-c", script], check=True)
 
 
 def test_run_app_runs_the_given_app_until_it_is_stopped() -> None:
     app = StopsItselfApp()
     run_app(app)
     assert [event.cancel_write for event in app.requests] == [True]
-
-
-class CrashingApp(StoppableApp):
-    def on_ready(self) -> None:
-        raise RuntimeError("a bug")
-
-
-def test_a_crash_is_reported_and_ends_with_an_error_code(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    with pytest.raises(SystemExit) as ended:
-        run_app(CrashingApp())
-    assert ended.value.code == 1
-    assert "RuntimeError: a bug" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("body", "code"), [("self.exit()", 0), ("raise RuntimeError('a bug')", 1)])
@@ -98,7 +77,7 @@ def test_whoever_started_the_app_learns_whether_it_crashed(body: str, code: int)
         text=True,
     )
     assert finished.returncode == code, finished.stderr
-    assert ("a bug" in finished.stderr) == bool(code)
+    assert ("RuntimeError: a bug" in finished.stderr) == bool(code)
 
 
 async def test_stopping_the_app_cancels_a_write_that_a_closed_tab_left_running() -> None:

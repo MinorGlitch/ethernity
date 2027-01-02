@@ -245,9 +245,9 @@ async def test_a_step_while_the_list_is_refilling_starts_from_the_chosen_version
         await opened.desk.until(lambda: opened.chosen_version == "update 02", "the middle update")
         await opened.go_to("2", "add_files")
         await opened.press_while_versions_come("1", key)
-        await opened.desk.until(lambda: opened.lit_version == version, version)
-        await opened.desk.settle()
-        assert opened.lit_version == opened.chosen_version == version
+        await opened.desk.until(
+            lambda: opened.lit_version == opened.chosen_version == version, version
+        )
 
 
 @pytest.mark.parametrize(
@@ -264,9 +264,9 @@ async def test_quick_keys_end_on_the_version_they_lead_to(
     async with open_backup(tmp_path, read=MadeUp(open_snapshot()), source=PAGES) as opened:
         await opened.wait_to_see("newest you loaded")
         await opened.desk.press_at_once(*keys)
-        await opened.desk.until(lambda: opened.lit_version == version, version)
-        await opened.desk.settle()
-        assert opened.lit_version == opened.chosen_version == version
+        await opened.desk.until(
+            lambda: opened.lit_version == opened.chosen_version == version, version
+        )
         assert opened.tasks.restore.target == target
 
 
@@ -326,13 +326,12 @@ async def test_the_question_has_the_focus_and_enter_alone_answers_nothing(tmp_pa
     async with _asks(tmp_path) as opened:
         await opened.wait_to_see(ASKS, "No, 02 is the last one", "Yes, load it")
         await opened.press("enter")
-        await opened.desk.settle()
         assert opened.sees(ASKS)
+        assert opened.host.opened_backup.newest_answer is None
         await opened.press("down")
         await opened.desk.press_at_once("enter", "enter")
         await opened.wait_to_see("You said 02 is the last one.")
-        await opened.desk.settle()
-        assert opened.sees("You said 02 is the last one.")
+        assert opened.host.opened_backup.newest_answer == "said_last"
         assert opened.tasks.add_files.allow_stale_head
 
 
@@ -342,8 +341,7 @@ async def test_a_double_click_on_an_answer_gives_it_once(tmp_path: Path) -> None
         await opened.wait_to_see(ASKS, answer)
         await opened.desk.click_at_once(answer, answer)
         await opened.wait_to_see("You said 02 is the last one.")
-        await opened.desk.settle()
-        assert opened.sees("You said 02 is the last one.")
+        assert opened.host.opened_backup.newest_answer == "said_last"
 
 
 async def test_the_answers_are_in_view_below_many_updates(tmp_path: Path) -> None:

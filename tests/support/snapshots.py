@@ -14,7 +14,7 @@ from unittest import mock
 from textual.widgets import Input
 
 from tests.support.desk import Desk
-from tests.support.samples import SECRET, Size
+from tests.support.samples import SECRET, USUAL_WINDOW, Size
 from tests.support.waiting import PATIENCE
 
 
@@ -81,34 +81,40 @@ def _first_mismatch(expected: str, actual: str) -> str:
 
 SNAPSHOTS = Path(__file__).parents[1] / "visual" / "snapshots"
 
-# One picture
+Take = Callable[["Scene"], Awaitable[list[str]]]
 
 
 @dataclass(frozen=True)
-class Picture:
-    """A state of the desk at one size. ``take`` opens it, uses it and gives it as SVG."""
+class Scene:
+    """Open at the first size, then check the same screen at each additional size."""
 
     name: str
-    size: Size
-    take: Callable[[Size], Awaitable[str]]
+    take: Take
+    sizes: tuple[Size, ...] = (USUAL_WINDOW,)
 
     @property
-    def file(self) -> str:
-        return f"{self}.svg"
+    def size(self) -> Size:
+        return self.sizes[0]
 
-    def __str__(self) -> str:
-        width, height = self.size
-        return f"desk-{self.name}-{width}x{height}"
+    @property
+    def files(self) -> list[str]:
+        return [f"desk-{self.name}-{w}x{h}.svg" for w, h in self.sizes]
+
+    async def capture(self, desk: Desk, *, at_work: Sequence[str] = ()) -> list[str]:
+        images = [await photograph(desk, at_work=at_work)]
+        for size in self.sizes[1:]:
+            await desk.resize(*size)
+            images.append(await photograph(desk, at_work=at_work))
+        return images
 
 
-async def check_picture(picture: Picture, *, update: bool) -> None:
-    """Compare a picture with the one that somebody looked at and accepted."""
-
+async def check_scene(scene: Scene, *, update: bool) -> None:
     with mock.patch.dict(os.environ, {"COLORTERM": "truecolor", "TERM": "xterm-256color"}):
         os.environ.pop("NO_COLOR", None)
-        svg = await picture.take(picture.size)
-    assert SECRET not in svg, "The picture shows a passphrase"
-    assert_svg_snapshot(svg, SNAPSHOTS / picture.file, update=update)
+        images = await scene.take(scene)
+    for name, svg in zip(scene.files, images, strict=True):
+        assert SECRET not in svg, f"{name} shows a passphrase"
+        assert_svg_snapshot(svg, SNAPSHOTS / name, update=update)
 
 
 async def photograph(desk: Desk, *, at_work: Sequence[str] = ()) -> str:
@@ -144,6 +150,3 @@ async def photograph(desk: Desk, *, at_work: Sequence[str] = ()) -> str:
         raise AssertionError(
             f"Unstable screenshot after {PATIENCE}s, workers {busy}, first SVG difference at {at}"
         ) from None
-
-
-# New backup, with real files in a home folder that has no other name than "~"

@@ -5,8 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from unittest import mock
 
-import pytest
-
 from ethernity.app.desk.panels.unlock import WrongPassphrase
 from ethernity.app.desk.widgets.fingerprint import FingerprintDialog
 from ethernity.app.desk.widgets.paste import PasteDialog
@@ -44,24 +42,27 @@ async def test_without_text_the_dialog_stays() -> None:
         assert await opened.answer() is None
 
 
-@pytest.mark.parametrize(
-    "typed, words",
-    [
-        (fingerprint_of(2)[:4], "4 of 64"),
-        (fingerprint_of(1), "update 01"),
-        ("hello", "fingerprint"),
-    ],
-)
-async def test_a_fingerprint_that_does_not_answer_keeps_the_dialog_open(
-    typed: str, words: str
-) -> None:
+async def test_a_fingerprint_can_be_corrected_until_it_matches() -> None:
+    newest = fingerprint_of(2)
     async with open_dialog(lambda: FingerprintDialog("update 02", VERSIONS)) as opened:
-        await opened.type(typed)
-        await opened.wait_to_see(words)
+        for typed, words in (
+            (newest[:4], "4 of 64"),
+            (fingerprint_of(1), "update 01"),
+            ("hello", "A fingerprint has only 0 to 9 and a to f."),
+        ):
+            await opened.type(typed)
+            await opened.wait_to_see(words)
+            await opened.press("enter")
+            assert not opened.answers
+            assert not opened.host.overheard
+            await opened.press("ctrl+u")
+            await opened.wait_to_see("Not checked yet.")
+
+        await opened.type(newest)
         await opened.press("enter")
-        await opened.desk.settle()
-        assert opened.answers == []
-        assert opened.host.overheard == []
+        answer = await opened.answer()
+        assert answer.verdict == "match" and answer.fingerprint == newest
+        assert not opened.host.overheard
 
 
 async def test_a_wrong_passphrase_is_hidden_until_it_is_asked_for() -> None:

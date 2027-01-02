@@ -32,7 +32,6 @@ async def test_a_review_waits_for_the_pages(tmp_path: Path) -> None:
     async with open_kit(tmp_path, count=count) as kit:
         await kit.wait_to_see("1 PDF, counting pages", "Counting pages")
         await kit.press("r")
-        await kit.desk.settle()
         assert kit.desk.open_task == "kit"
         count.end.set()
         await kit.wait_to_see("Create this kit?", "Create 5 pages")

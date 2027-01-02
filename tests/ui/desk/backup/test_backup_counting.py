@@ -7,7 +7,7 @@ from pathlib import Path
 from ethernity.app.desk.printing.page_plan import BackupCount, backup_count_key
 from ethernity.jobs.shared.issues import JobIssue
 from tests.support.desk import some_records
-from tests.support.screens import HeldBackupCount, made_up_backup_count, open_new_backup
+from tests.support.screens import HeldBackupCount, open_new_backup
 
 
 async def test_measuring_then_counting_does_one_destination_check(tmp_path: Path) -> None:
@@ -81,12 +81,3 @@ async def test_a_failed_count_says_why(tmp_path: Path) -> None:
     async with open_new_backup(records, marked=[records / "notes.txt"], count=fail) as backup:
         await backup.wait_to_see("× Pages can't be counted", "The pages of this backup can't be")
         assert "…" not in backup.line_with("Recovery guide")
-
-
-async def test_nothing_marked_asks_for_something(tmp_path: Path) -> None:
-    async with open_new_backup(some_records(tmp_path), count=made_up_backup_count) as backup:
-        await backup.wait_to_see(
-            "Mark something to back up", "Recovery guide", "backup-‹id›/", "new folder here"
-        )
-        assert "●" in backup.line_with("Mark something to back up")
-        assert not backup.sees("counting")

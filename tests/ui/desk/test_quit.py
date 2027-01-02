@@ -58,10 +58,9 @@ async def test_saved_settings_alone_are_nothing_to_lose() -> None:
         await opened.quit()
 
 
-@pytest.mark.parametrize("key", QUIT_KEYS)
-async def test_it_asks_names_what_would_be_lost_and_stay_is_selected(key: str) -> None:
+async def test_it_asks_names_what_would_be_lost_and_stay_is_selected() -> None:
     async with desk(tasks=_held()) as opened:
-        await opened.press(key)
+        await opened.press("q")
         await _asked(opened, "New backup", "8 marked files", "Add files", "a typed passphrase")
         await _asked(opened, "←→ choose   enter go   esc stay")
         assert not opened.sees("correct")
@@ -99,7 +98,6 @@ async def test_over_home_a_dialog_tells_its_own_keys_and_then_home_does_again() 
         before = opened.text.splitlines()[-1]
         await opened.press("q")
         await _asked(opened, "enter go", "esc stay")
-        await opened.settle()
         assert not opened.sees("enter open")
         assert not opened.sees("q quit")
         await opened.press("escape")

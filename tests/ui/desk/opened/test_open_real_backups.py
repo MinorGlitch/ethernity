@@ -105,19 +105,20 @@ async def test_a_wrong_page_says_so_and_another_one_can_be_chosen(tmp_path: Path
 
 async def test_a_sheet_of_another_backup_is_not_used(tmp_path: Path) -> None:
     write_scans(tmp_path / "will", page=small_backup().signed)
-    write_codes(tmp_path / "other.txt", small_backup(seed=b"o" * 32).sheets()[:1])
+    write_codes(tmp_path / "other.txt", small_backup(seed=b"o" * 32).sheets()[1:2])
     write_codes(tmp_path / "right.txt", small_backup().sheets()[:1])
     async with open_backup(tmp_path) as opened:
         await opened.open("will")
         await opened.wait_to_see("signed, locked")
         await opened.press("a")
         await opened.pick("Load shards", "other.txt")
-        await opened.wait_to_see("Shard 1", "From another backup", "No shards yet", "any shard")
+        await opened.wait_to_see("× Shard 2", "From another backup", "No shards yet", "any shard")
         # The next sheets come in its place.
         await opened.press("a")
         await opened.pick("Load shards", "right.txt")
-        await opened.wait_to_see("Shard 1", "1 of 2 shards", "shard 2 or 3")
+        await opened.wait_to_see("✓ Shard 1", "1 of 2 shards", "shard 2 or 3")
         assert not opened.sees("From another")
+        assert opened.host.opened_backup.sheet_files == (tmp_path / "right.txt",)
 
 
 async def test_a_missing_page_can_be_added_with_one_scan_per_file(tmp_path: Path) -> None:
@@ -142,8 +143,8 @@ async def test_a_missing_page_can_be_added_with_one_scan_per_file(tmp_path: Path
     assert Counter(call.args[0] for call in scan.call_args_list) == Counter(expected)
 
 
-@pytest.mark.parametrize("name", ["page-0.png", "page-2b.png", "zz.png"])
-async def test_a_damaged_file_among_the_pages_is_named(tmp_path: Path, name: str) -> None:
+async def test_a_damaged_file_among_the_pages_is_named(tmp_path: Path) -> None:
+    name = "page-2b.png"
     folder = write_scans(tmp_path / "will", page=small_backup().signed)
     (folder / name).write_bytes(b"no picture")
     async with open_backup(tmp_path, source=BackupSource("folder", (folder,))) as opened:

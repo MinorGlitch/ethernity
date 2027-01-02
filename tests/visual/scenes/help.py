@@ -2,45 +2,42 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from unittest import mock
 
 from tests.support.desk import Desk, desk
-from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW, Size
-from tests.support.snapshots import Picture, photograph
+from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW, USUAL_WINDOW
+from tests.support.snapshots import Scene
 from tests.visual.setup import pictured_restore
 
-Take = Callable[[Size], Awaitable[str]]
 
-
-async def _help(opened: Desk, way_out: str) -> str:
+async def _help(scene: Scene, opened: Desk, way_out: str) -> list[str]:
     with mock.patch("ethernity.app.desk.help.get_ethernity_version", return_value="9.8.7"):
         await opened.press("question_mark")
         await opened.until(
             lambda: opened.shows_help and opened.sees("Ethernity 9.8.7", way_out), "the help"
         )
-        return await photograph(opened)
+        return await scene.capture(opened)
 
 
-async def _over_home(size: Size) -> str:
-    async with desk(size=size) as opened:
-        return await _help(opened, "esc home")
+async def _over_home(scene: Scene) -> list[str]:
+    async with desk(size=scene.size) as opened:
+        return await _help(scene, opened, "esc home")
 
 
-async def _over_new_backup(size: Size) -> str:
-    async with desk(size=size) as opened:
+async def _over_new_backup(scene: Scene) -> list[str]:
+    async with desk(size=scene.size) as opened:
         await opened.open_new_backup()
-        return await _help(opened, "esc back")
+        return await _help(scene, opened, "esc back")
 
 
-async def _over_restore(size: Size) -> str:
-    async with pictured_restore(size) as restore:
+async def _over_restore(scene: Scene) -> list[str]:
+    async with pictured_restore(scene.size) as restore:
         await restore.wait_to_see("Restore files  r", "? help")
-        return await _help(restore.desk, "esc back")
+        return await _help(scene, restore.desk, "esc back")
 
 
-PICTURES = [
-    *(Picture("help", size, _over_home) for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)),
-    Picture("help-new", USUAL_WINDOW, _over_new_backup),
-    Picture("help-restore", SMALLEST_WINDOW, _over_restore),
+SCENES = [
+    Scene("help", _over_home, (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)),
+    Scene("help-new", _over_new_backup),
+    Scene("help-restore", _over_restore, (SMALLEST_WINDOW,)),
 ]

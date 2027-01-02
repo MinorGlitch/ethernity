@@ -66,7 +66,7 @@ async def test_the_result_says_which_paper_holds_the_passphrase(tmp_path: Path) 
         await desk.wait_to_see("The passphrase stays the same")
 
 
-async def test_a_run_that_was_stopped_saves_nothing_and_leads_back(tmp_path: Path) -> None:
+async def test_stopping_a_rebuild_returns_to_review_with_the_same_version(tmp_path: Path) -> None:
     async with open_rebuild(tmp_path) as desk:
         await desk.say_newest()
         await desk.start()
@@ -75,7 +75,7 @@ async def test_a_run_that_was_stopped_saves_nothing_and_leads_back(tmp_path: Pat
         await desk.press("escape")
         await desk.wait_to_see("Stopping")
         await desk.end("Stopped", "Nothing was saved")
-        assert not (tmp_path / "backup-new").exists()
+        assert desk.desk.result is None
         await desk.press("escape")
         await desk.back()
         await desk.wait_to_see("Review pages  r", "You said 02 is the last one.")
@@ -85,7 +85,7 @@ async def test_without_room_another_folder_can_be_chosen(tmp_path: Path) -> None
     async with open_rebuild(tmp_path) as desk:
         await desk.say_newest()
         await desk.start()
-        desk.run.error = OSError(errno.ENOSPC, "No space left", str(tmp_path / "backup-new"))
+        desk.run.error = OSError(errno.ENOSPC, "No space left", str(tmp_path))
         await desk.end("Your new backup was not made", "The disk is full.")
         await desk.click("Choose another folder")
         await desk.wait_to_see("Save the backup in")

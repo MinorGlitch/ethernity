@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from ethernity.app.desk.defaults import load_saved_settings
@@ -18,9 +17,8 @@ from tests.support.samples import (
     SECRET,
     SMALLEST_WINDOW,
     USUAL_WINDOW,
-    Size,
 )
-from tests.support.snapshots import Picture, photograph
+from tests.support.snapshots import Scene, Take
 from tests.visual.setup import home_with
 
 
@@ -32,28 +30,28 @@ def _tasks(*, holding: bool) -> TaskModels:
     return tasks
 
 
-def _home(*keys: str, holding: bool = False) -> Callable[[Size], Awaitable[str]]:
-    async def take(size: Size) -> str:
-        async with desk(size=size, tasks=_tasks(holding=holding)) as opened:
+def _home(*keys: str, holding: bool = False) -> Take:
+    async def take(scene: Scene) -> list[str]:
+        async with desk(size=scene.size, tasks=_tasks(holding=holding)) as opened:
             await opened.until(lambda: opened.fan is not None, "the papers")
             await opened.press(*keys)
-            return await photograph(opened)
+            return await scene.capture(opened)
 
     return take
 
 
-async def _question(size: Size) -> str:
-    async with desk(size=size, tasks=_tasks(holding=True)) as opened:
+async def _question(scene: Scene) -> list[str]:
+    async with desk(size=scene.size, tasks=_tasks(holding=True)) as opened:
         await opened.until(lambda: opened.fan is not None, "the papers")
         await opened.press("q")
         await opened.until(lambda: opened.sees("Quit and lose this?"), "the question")
-        return await photograph(opened)
+        return await scene.capture(opened)
 
 
-async def _too_small(size: Size) -> str:
-    async with desk(size=size) as opened:
+async def _too_small(scene: Scene) -> list[str]:
+    async with desk(size=scene.size) as opened:
         await opened.until(lambda: opened.sees("Make the window larger"), "the message")
-        return await photograph(opened)
+        return await scene.capture(opened)
 
 
 _NEARBY = {
@@ -71,38 +69,37 @@ def _with_original_locked(folder: Path) -> FolderListing:
     return list_folder(folder)
 
 
-async def _picker(size: Size) -> str:
+async def _picker(scene: Scene) -> list[str]:
     with home_with(_NEARBY) as records:
         loaded = BackupSource("folder", (records / _ORIGINAL,))
         read = MadeUp(open_snapshot())
         async with open_backup(
-            records, task="add_files", read=read, source=loaded, size=size
+            records, task="add_files", read=read, source=loaded, size=scene.size
         ) as opened:
             await opened.wait_to_see("Yes, load it")
             await opened.press("y")
             await opened.wait_to_see("Load the newer update", "loaded")
-            return await photograph(opened.desk)
+            return await scene.capture(opened.desk)
 
 
-async def _wrong_folder(size: Size) -> str:
+async def _wrong_folder(scene: Scene) -> list[str]:
     with home_with(_NEARBY) as records:
-        async with open_backup(records, read_folder=_with_original_locked, size=size) as opened:
+        async with open_backup(
+            records, read_folder=_with_original_locked, size=scene.size
+        ) as opened:
             await opened.press("o")
             await opened.wait_to_see("Open a backup", "scans-from-march")
             await opened.press("home", "right")
             await opened.wait_to_see("can't be opened")
-            return await photograph(opened.desk)
+            return await scene.capture(opened.desk)
 
 
-PICTURES = [
-    *(
-        Picture("home", size, _home())
-        for size in (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW, DOUBLE_WINDOW)
-    ),
-    Picture("home-held", USUAL_WINDOW, _home("down", holding=True)),
-    Picture("quit", USUAL_WINDOW, _question),
-    Picture("picker", USUAL_WINDOW, _picker),
-    Picture("wrong-folder", USUAL_WINDOW, _wrong_folder),
-    Picture("too-small", (115, 34), _too_small),
-    Picture("too-small", (116, 33), _too_small),
+SCENES = [
+    Scene("home", _home(), (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW, DOUBLE_WINDOW)),
+    Scene("home-held", _home("down", holding=True)),
+    Scene("quit", _question),
+    Scene("picker", _picker),
+    Scene("wrong-folder", _wrong_folder),
+    Scene("too-small", _too_small, ((115, 34),)),
+    Scene("too-small", _too_small, ((116, 33),)),
 ]

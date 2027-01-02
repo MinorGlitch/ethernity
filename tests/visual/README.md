@@ -19,10 +19,12 @@ workers have finished and the screen has stopped changing.
    `uv run pytest tests/visual -v --update-tui-snapshots` to replace the baselines.
 5. Run `uv run pytest tests/visual -n 2 -v` again without the update flag.
 
-Each module in `scenes/` lists its pictures in `PICTURES`. The single runner in
-`test_snapshots.py` checks ownership and compares every scene independently. To select a
-scene by name, run `uv run pytest tests/visual -k desk-home`. The snapshot comparison lives
-in `tests/support/snapshots.py`. The usual sizes are 116x34, 120x36 and 160x45.
+Each module in `scenes/` lists its `SCENES`. Open a scene at its first size and call
+`scene.capture(desk)` to check the remaining sizes by resizing the mounted app. Give each
+size its own scene when the initial layout or the setup steps depend on the terminal size.
+The runner checks that every approved file belongs to exactly one scene. To select a scene
+by name, run `uv run pytest tests/visual -k desk-home`. The usual sizes are 116x34, 120x36
+and 160x45.
 
 Page counts, run results and folder names are made up, so that a change of the printed pages does
-not change a picture. `check_picture` also fails when a picture shows the test passphrase.
+not change a picture. `check_scene` also fails when a picture shows the test passphrase.

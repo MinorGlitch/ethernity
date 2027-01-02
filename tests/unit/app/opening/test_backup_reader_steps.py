@@ -175,14 +175,17 @@ def test_a_photo_without_codes_is_no_page_of_a_backup(
     )
 
 
-@pytest.mark.usefixtures("scans")
-def test_a_broken_file_in_a_folder_is_named_without_the_folder(pages: Path) -> None:
-    (pages / "zz-notes.pdf").write_bytes(b"%PDF-1.4 and nothing else")
-
+@pytest.mark.parametrize("name", ["page-0.png", "zz-notes.pdf"])
+def test_a_broken_file_in_a_folder_is_named_without_the_folder(
+    pages: Path, scans: CountedScans, name: str
+) -> None:
+    broken = pages / name
+    broken.write_bytes(b"%PDF-1.4 and nothing else" if name.endswith(".pdf") else b"no picture")
     code, detail = problem_of(BackupSource("folder", (pages,)))
     assert code == "SOURCE_UNREADABLE"
-    assert detail.startswith("zz-notes.pdf can't be read.")
+    assert detail.startswith(f"{name} can't be read.")
     assert str(pages) not in detail
+    assert scans.files == [path for path in sorted(pages.iterdir()) if path <= broken]
 
 
 @pytest.mark.usefixtures("scans")

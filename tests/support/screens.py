@@ -22,7 +22,6 @@ import pytest
 from pypdf import PdfReader, PdfWriter
 from textual import on
 from textual.app import ComposeResult
-from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import Label
 
@@ -511,11 +510,10 @@ class NewComputer:
         setup: bool = True,
         count_pages: Callable[[BackupRequest], int | None] = made_up_pages,
         updates: UpdateCheck | None = None,
-        watch: Callable[[Message], None] = lambda _message: None,
     ) -> AsyncIterator[Desk]:
         app = DeskApp(clock=quick_clock(), setup=setup, updates=updates)
         with mock.patch.object(setup_screen, "count_example_backup", count_pages):
-            async with open_desk(app, size=size, watch=watch) as opened:
+            async with open_desk(app, size=size) as opened:
                 yield opened
 
 

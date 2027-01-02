@@ -41,7 +41,6 @@ async def test_a_locked_backup_says_so_and_can_not_be_restored(tmp_path: Path) -
         await desk.wait_to_see("Unlock it first", "restored-files/", "Restore files")
         assert not desk.sees("Restore files  r")
         await desk.press("r")
-        await desk.desk.settle()
         assert desk.task == "restore"
 
 
@@ -70,7 +69,6 @@ async def test_what_is_wrong_and_what_helps_are_told_and_nothing_can_be_restored
         await desk.wait_to_see(problem.words, problem.detail, problem.ways[0].words)
         assert not desk.sees("Restore files")
         await desk.press("r")
-        await desk.desk.settle()
         assert desk.task == "restore"
 
 
@@ -199,7 +197,6 @@ async def test_nothing_is_restored_while_chosen_signatures_are_still_read(tmp_pa
             await desk.press("escape")
             await desk.back()
             await desk.only_one_at_work()
-            await desk.desk.settle()
             assert desk.task == "restore"
             signatures.end.set()
             # The backup is read again with them, and what comes of that is for the user to see.
@@ -222,7 +219,6 @@ async def test_a_chosen_folder_is_kept_when_the_user_goes_home_right_after(tmp_p
             await desk.press("up", "enter")
             await desk.back()
             await desk.press("escape")
-            await desk.desk.settle()
             place.set()
             await desk.wait_to_see("backups that live on paper")
             assert desk.state.output_path == elsewhere / "restored-files"
@@ -246,7 +242,6 @@ async def test_nobody_else_reads_the_backup_while_a_last_look_ends(tmp_path: Pat
                 await desk.wait_to_light("signatures.txt")
                 await desk.press("enter")
                 await signatures.begin()
-                await desk.desk.settle()
                 # The change gave up the last look, but its thread still reads the pages.
                 assert desk.host.opened_backup.turn.locked()
             finally:
@@ -295,7 +290,6 @@ async def test_r_is_forgotten_when_the_user_goes_to_another_tab(tmp_path: Path) 
         assert desk.task == "add_files"
         await desk.go_to("1", "restore")
         await desk.nothing_at_work()
-        await desk.desk.settle()
         assert desk.task == "restore"
         # And it can be asked for again.
         await desk.look()

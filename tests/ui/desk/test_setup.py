@@ -8,7 +8,6 @@ from pathlib import Path
 from threading import Event
 
 import pytest
-from textual.message import Message
 
 from ethernity.app.desk import app as desk_app
 from ethernity.app.desk.app import DeskApp
@@ -85,7 +84,6 @@ async def test_three_times_enter_is_a_whole_setup(computer: NewComputer) -> None
         )
         # Skip and restore are no longer available on the final question.
         await opened.press("s", "r")
-        await opened.settle()
         assert opened.sees(SHEETS)
         # Nothing is saved before the end.
         assert not computer.settings_file.exists()
@@ -189,7 +187,6 @@ async def test_no_other_key_leaves_the_first_question(computer: NewComputer) -> 
         await see(opened, PAPER)
         # Neither the help nor a step back, which Home and the other questions have.
         await opened.press("question_mark", "escape")
-        await opened.settle()
         assert opened.sees(PAPER, "1 of 3")
         await opened.press("ctrl+p")
         await see(opened, "Close Ethernity")
@@ -265,24 +262,29 @@ def _count_row(design: str, paper: str) -> str:
 async def test_nobody_waits_for_the_counts_and_late_ones_of_another_paper_never_show(
     computer: NewComputer,
 ) -> None:
-    go_on = Event()
+    started, go_on, counted = Event(), Event(), Event()
 
     def count(backup: BackupRequest) -> int | None:
+        pages = made_up_pages(backup)
         if backup.paper_size == "A4":
+            started.set()
             wait_for_the_test(go_on, "counting")
-        return made_up_pages(backup)
+            counted.set()
+        return pages
 
     async with computer.start(count_pages=count) as opened:
         try:
             await see(opened, PAPER)
             await opened.press("enter")
             await see(opened, DESIGN, "Sentinel", "Maritime")
+            await opened.until(started.is_set, "the A4 count to start")
             assert not re.search(r"\d pages", opened.text)
             await opened.press("escape", "down", "enter")
             await see(opened, *(_count_row(design, "LETTER") for design in PAGES["LETTER"]))
         finally:
             go_on.set()
-        await opened.settle()
+        await opened.until(counted.is_set, "the delayed A4 count")
+        await opened.app.workers.wait_for_complete()
         assert not any(opened.sees(_count_row(design, "A4")) for design in PAGES["A4"])
 
 
@@ -367,22 +369,13 @@ async def test_a_change_during_the_save_keeps_the_answers(
 # The question about new versions waits for the end
 
 
-async def _question_waits(opened: Desk, messages: list[Message]) -> None:
-    await opened.until(
-        lambda: any(isinstance(message, DeskApp.UpdateStep) for message in messages),
-        "the app to know that it wants to ask",
-    )
-
-
 @pytest.mark.parametrize("keys", [("enter", "enter", "enter"), ("s",), ("enter", "s")])
 async def test_the_question_about_new_versions_comes_after_the_setup(
     computer: NewComputer, updates: UpdateCheck, keys: tuple[str, ...]
 ) -> None:
-    messages: list[Message] = []
-    async with computer.start(updates=updates, watch=messages.append) as opened:
+    async with computer.start(updates=updates) as opened:
         await see(opened, PAPER)
-        await _question_waits(opened, messages)
-        await opened.settle()
+        await opened.until(lambda: opened.app._update_step == "question", "the pending question")
         assert not opened.sees(QUESTION)
         await opened.press(*keys)
         await see(opened, "Recovery kit", QUESTION)
@@ -393,13 +386,11 @@ async def test_the_question_about_new_versions_comes_after_the_setup(
 async def test_after_restore_the_question_waits_for_home(
     computer: NewComputer, updates: UpdateCheck
 ) -> None:
-    messages: list[Message] = []
-    async with computer.start(updates=updates, watch=messages.append) as opened:
+    async with computer.start(updates=updates) as opened:
         await see(opened, PAPER)
-        await _question_waits(opened, messages)
+        await opened.until(lambda: opened.app._update_step == "question", "the pending question")
         await opened.press("r")
         await opened.until(lambda: opened.open_task == "restore", "Restore")
-        await opened.settle()
         assert not opened.sees(QUESTION)
         await opened.press("escape")
         await see(opened, "Recovery kit", QUESTION)
@@ -411,7 +402,6 @@ async def test_after_restore_the_question_waits_for_home(
 async def test_without_the_argument_nobody_gets_it(computer: NewComputer) -> None:
     async with computer.start(setup=False) as opened:
         await on_home(opened)
-        await opened.settle()
         assert not opened.sees(PAPER)
         assert isinstance(opened.app.screen, Home)
 

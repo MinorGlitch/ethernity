@@ -59,7 +59,6 @@ async def test_the_first_press_after_the_button_is_visible_starts_exactly_one_ru
         await press()
         last_look.clock.now += 0.24
         await press()
-        await last_look.desk.settle()
         assert not last_look.host.controls
         assert last_look.sees("Create this backup?")
         last_look.clock.now += 0.01
@@ -147,7 +146,6 @@ async def test_a_run_that_the_app_refuses_leaves_the_look_open(tmp_path: Path) -
         await last_look.wait_for_look()
         assert last_look.host.begin_run() is not None
         await last_look.press("enter")
-        await last_look.desk.settle()
         assert last_look.sees("Create this backup?")
         assert not last_look.run.states
 
@@ -166,7 +164,6 @@ async def test_a_task_that_is_not_ready_says_why_and_cannot_start(tmp_path: Path
             "the reason and the buttons",
         )
         await last_look.click("Create 6 PDFs")
-        await last_look.desk.settle()
         assert last_look.sees("Create this backup?")
         await last_look.press("enter")
         assert await last_look.answer() is None

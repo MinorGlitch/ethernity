@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from itertools import product
 from pathlib import Path
 from unittest.mock import patch
 
@@ -135,10 +134,16 @@ def test_own_sheets_for_the_signing_key_bring_all_their_numbers_and_take_them_aw
     assert "backup_signing_key_shard_count" not in _rows(back)
 
 
-def test_all_design_and_paper_pairs_apply_to_tasks() -> None:
-    options = _built_in().options
-    for design, paper in product(options["render_styles"], options["page_sizes"]):
-        TaskModels.fresh(_built_in(render_style=design, page_size=paper))
+def test_every_printing_task_uses_the_saved_design_and_paper() -> None:
+    tasks = TaskModels.fresh(_built_in(render_style="archive", page_size="LETTER"))
+    for request in (
+        tasks.backup,
+        tasks.add_files,
+        tasks.replace_recovery_docs,
+        tasks.rebuild,
+        tasks.kit,
+    ):
+        assert (request.design, request.paper_size) == ("archive", "LETTER"), type(request)
 
 
 def test_design_and_paper_choices_stop_only_at_the_ends() -> None:

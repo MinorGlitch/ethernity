@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -14,7 +14,7 @@ from ethernity.app.desk.opening.backup_snapshot import (
     OpenProblem,
     Way,
 )
-from ethernity.app.desk.opening.read_files import Began, Expected, FileCodes
+from ethernity.app.desk.opening.read_files import Began, Expected
 from tests.support.opened_backup import (
     PAGES_MISSING,
     WRONG_PASSPHRASE,
@@ -69,20 +69,6 @@ async def _being_read(
             yield opened
         finally:
             read.end.set()
-
-
-@asynccontextmanager
-async def _with_missing_pages(
-    folder: Path, found: Sequence[FileCodes], *, size: tuple[int, int] = USUAL_WINDOW
-) -> AsyncIterator[OpenedBackup]:
-    """A backup of which only these files were there."""
-    read = MadeUp(_failed())
-    async with _being_read(folder, read, size=size) as opened:
-        opened.tell(*steps_of(found))
-        await opened.wait_to_see(f"{sum(file.page_codes for file in found)} of 70 codes")
-        read.end.set()
-        await opened.wait_to_see("not readable", "Pages")
-        yield opened
 
 
 @asynccontextmanager
@@ -182,38 +168,7 @@ async def test_a_missing_page_keeps_its_place_until_it_is_read(tmp_path: Path) -
         await opened.wait_to_see("signed, locked", "Backup 8 pages", "No shards yet")
 
 
-async def test_a_page_with_unread_codes_asks_for_a_better_scan(tmp_path: Path) -> None:
-    async with _with_missing_pages(tmp_path, photos(partly={4: 7})) as opened:
-        await opened.wait_to_see("68 of 70 codes", "! 7 of 9")
-        await opened.wait_to_see("Some codes could not be read", "Add a better scan  a")
-        assert opened.panel == "papers"
-        # The page is there, so no page is missing.
-        assert not opened.sees("page 4")
-
-
 # Shards
-
-
-async def test_the_next_shard_comes_in_place_of_a_wrong_one(tmp_path: Path) -> None:
-    other, right = tmp_path / "other.png", tmp_path / "right.png"
-    for file in (other, right):
-        file.write_bytes(b"a scan")
-    read = MadeUp(
-        locked_snapshot(),
-        locked_snapshot(sheet(2, file=other, fault="another_backup")),
-        locked_snapshot(sheet(1, file=right)),
-    )
-    async with open_backup(tmp_path, read=read, source=_source(tmp_path)) as opened:
-        await opened.wait_to_see("No shards yet")
-        assert not any(map(opened.sees, NEEDED))
-        await opened.press("a")
-        await opened.pick("Load shards", "other.png")
-        await opened.wait_to_see("× Shard 2", "From another backup", "No shards yet", "any shard")
-        await opened.press("a")
-        await opened.pick("Load shards", "right.png")
-        await opened.wait_to_see("✓ Shard 1", "1 of 2 shards", "shard 2 or 3")
-        assert not opened.sees("From another")
-        assert read.readings[-1].sheet_files == (right,)
 
 
 async def test_a_shard_that_is_read_fills_its_place_and_the_last_one_unlocks(
@@ -352,8 +307,12 @@ async def test_the_focus_goes_along_when_another_panel_comes_in_front(tmp_path: 
 
 
 async def test_the_papers_follow_the_size_of_the_window(tmp_path: Path) -> None:
-    async with _with_missing_pages(tmp_path, photos(without=[4]), size=HUGE_WINDOW) as opened:
-        await opened.wait_to_see("page 4", "9 codes")
+    read = MadeUp(_failed())
+    async with _being_read(tmp_path, read, size=HUGE_WINDOW) as opened:
+        opened.tell(*steps_of(photos(without=[4])))
+        await opened.wait_to_see("61 of 70 codes")
+        read.end.set()
+        await opened.wait_to_see("not readable", "Pages", "page 4", "9 codes")
         for size in (SMALLEST_WINDOW, HIGH_WINDOW, LARGE_WINDOW):
             await opened.desk.resize(*size)
             await opened.wait_to_see(

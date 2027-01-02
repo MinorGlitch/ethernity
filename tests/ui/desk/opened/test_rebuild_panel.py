@@ -31,9 +31,9 @@ async def test_review_shows_what_happens_to_files_shards_and_passphrase(tmp_path
         await desk.wait_to_see("Files inside", "17.6 KB", "legal/", "will-2026.pdf", "1.4 KB")
         await desk.wait_to_see("one new combined backup", "New shards", "about 9")
         await desk.wait_to_see("1 question left", "backup-‹id›/", "new folder here")
+        assert not desk.sees("left out") and not desk.sees("not in this one")
         assert not desk.sees("Your passphrase will be")
         await desk.press("r")
-        await desk.desk.settle()
         assert desk.task == "rebuild"
         await desk.say_newest()
         await desk.wait_to_see("About 12 pages and new shards", "Review pages  r")
@@ -99,12 +99,6 @@ async def test_files_that_the_newest_version_lacks_are_said_to_be_left_out(tmp_p
         assert desk.desk.text.count("1 not in this one") == 1
     async with open_rebuild(tmp_path, found, size=SMALLEST_WINDOW) as desk:
         await desk.wait_to_see("Files inside", "will be left out.", "more.txt")
-
-
-async def test_a_newest_version_with_all_files_leaves_nothing_out(tmp_path: Path) -> None:
-    async with open_rebuild(tmp_path) as desk:
-        await desk.wait_to_see("Files inside", "will-2026.pdf")
-        assert not desk.sees("left out") and not desk.sees("not in this one")
 
 
 def test_only_the_newest_version_says_what_it_lacks_in_rebuild() -> None:

@@ -108,13 +108,11 @@ async def test_review_waits_for_the_version_answer_and_the_page_count(tmp_path: 
             await desk.wait_to_see("1 question left", "Update 03", UPDATE_FOLDER[:20])
             assert not desk.sees("Review pages  r")
             await desk.press("r")
-            await desk.desk.settle()
             assert desk.task == "add_files"
 
             await desk.say_newest()
             await desk.wait_to_see("Counting pages", "2 PDFs")
             await desk.press("r")
-            await desk.desk.settle()
             assert desk.task == "add_files"
             end.set()
             await desk.wait_to_see("2 PDFs, 7 pages", "Review pages  r")
