@@ -112,10 +112,21 @@ async def make_backup_with_own_passphrase(records: Path, said: dict[str, str]) -
             notes.write_bytes(content)
             await opened.until(lambda: opened.sees("Try again", "enter go"), "the second try")
 
+            screen = app.screen
+            assert isinstance(screen, RunScreen)
+            first_failure = screen.ending
+            assert first_failure is not None
             await opened.click("Try again")
-            await opened.until(
-                lambda: opened.sees("Your backup is ready", "enter go"), "the result", timeout=120
-            )
+
+            def retry_succeeded() -> bool:
+                # The click can return before the previous ending has been cleared.
+                ending = screen.ending
+                if ending is None or ending is first_failure:
+                    return False
+                assert isinstance(ending.result, BackupResult), ending.detail or ending.kind
+                return opened.sees("Your backup is ready", "enter go")
+
+            await opened.until(retry_succeeded, "the result", timeout=120)
             note("result")
     said["notices"], said["workers"] = "\n".join(told.notices), "\n".join(told.workers)
 
