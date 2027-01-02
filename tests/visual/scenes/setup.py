@@ -22,14 +22,29 @@ def _after(*keys: str, sees: str) -> Take:
     return take
 
 
+async def _usual_choices(scene: Scene) -> list[str]:
+    with home_with({}):
+        async with NewComputer().start(scene.size) as opened:
+            await see(opened, PAPER)
+            images = await scene.capture(opened)
+            for key, words in (("enter", DESIGN), ("enter", SHEETS), ("down", "any 3 of 5")):
+                await opened.resize(*scene.size)
+                await opened.press(key)
+                await see(opened, words)
+                images.extend(await scene.capture(opened))
+            return images
+
+
 EVERY_SIZE = (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW, DOUBLE_WINDOW)
 SCENES = [
-    Scene("setup-paper", _after(sees=PAPER), EVERY_SIZE),
+    Scene(
+        "setup-paper",
+        _usual_choices,
+        EVERY_SIZE,
+        then=("setup-design", "setup-sheets", "setup-sheets-5"),
+    ),
     Scene("setup-paper-letter", _after("down", sees="Use Letter")),
     Scene("setup-paper-a5", _after("down", "down", sees="Use A5"), EVERY_SIZE),
-    Scene("setup-design", _after("enter", sees=DESIGN), EVERY_SIZE),
     Scene("setup-design-forge", _after("enter", "down", "down", sees="Use Forge")),
     Scene("setup-design-on-a5", _after("down", "down", "enter", sees=DESIGN)),
-    Scene("setup-sheets", _after("enter", "enter", sees=SHEETS), EVERY_SIZE),
-    Scene("setup-sheets-5", _after("enter", "enter", "down", sees="any 3 of 5"), EVERY_SIZE),
 ]

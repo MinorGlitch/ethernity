@@ -22,7 +22,9 @@ workers have finished and the screen has stopped changing.
 Each module in `scenes/` lists its `SCENES`. Open a scene at its first size and call
 `scene.capture(desk)` to check the remaining sizes by resizing the mounted app. Give each
 size its own scene when the initial layout or the setup steps depend on the terminal size.
-The runner checks that every approved file belongs to exactly one scene. To select a scene
+For successive states at the same set of sizes, list the later names in `then`, return to
+the initial size before continuing and append one capture per state in that order. The
+runner checks that every approved file belongs to exactly one scene. To select a scene
 by name, run `uv run pytest tests/visual -k desk-home`. The usual sizes are 116x34, 120x36
 and 160x45.
 

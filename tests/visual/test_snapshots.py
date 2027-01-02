@@ -32,6 +32,12 @@ def test_each_picture_has_one_owner_and_each_owner_its_picture() -> None:
     assert Counter(file for scene in SCENES for file in scene.files) == approved
 
 
-@pytest.mark.parametrize("scene", SCENES, ids=lambda scene: scene.files[0][:-4])
+def _scene_id(scene: Scene) -> str:
+    """Keep every checkpoint selectable with -k, including those sharing a mount."""
+    w, h = scene.size
+    return "+".join(f"desk-{name}-{w}x{h}" for name in (scene.name, *scene.then))
+
+
+@pytest.mark.parametrize("scene", SCENES, ids=_scene_id)
 async def test_snapshot(scene: Scene, update_tui_snapshots: bool) -> None:
     await check_scene(scene, update=update_tui_snapshots)

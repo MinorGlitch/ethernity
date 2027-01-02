@@ -91,6 +91,7 @@ class Scene:
     name: str
     take: Take
     sizes: tuple[Size, ...] = (USUAL_WINDOW,)
+    then: tuple[str, ...] = ()
 
     @property
     def size(self) -> Size:
@@ -98,7 +99,9 @@ class Scene:
 
     @property
     def files(self) -> list[str]:
-        return [f"desk-{self.name}-{w}x{h}.svg" for w, h in self.sizes]
+        return [
+            f"desk-{name}-{w}x{h}.svg" for name in (self.name, *self.then) for w, h in self.sizes
+        ]
 
     async def capture(self, desk: Desk, *, at_work: Sequence[str] = ()) -> list[str]:
         images = [await photograph(desk, at_work=at_work)]
@@ -128,8 +131,7 @@ async def photograph(desk: Desk, *, at_work: Sequence[str] = ()) -> str:
     for field in app.screen.query(Input):
         field.cursor_blink = False
 
-    before = ""
-    now = ""
+    before = now = []
     try:
         async with asyncio.timeout(PATIENCE):
             while True:
@@ -138,9 +140,10 @@ async def photograph(desk: Desk, *, at_work: Sequence[str] = ()) -> str:
                     lambda: all(work.is_finished or work.group in at_work for work in app.workers),
                     "the desk to finish its work",
                 )
-                before, now = now, app.export_screenshot(title="ethernity", simplify=True)
+                # Textual strips compare all segments, including styles. Export only once.
+                before, now = now, desk.rows()
                 if now == before:
-                    return now
+                    return app.export_screenshot(title="ethernity", simplify=True)
     except TimeoutError:
         busy = [w.group for w in app.workers if not w.is_finished]
         at = next(
@@ -148,5 +151,5 @@ async def photograph(desk: Desk, *, at_work: Sequence[str] = ()) -> str:
             min(len(before), len(now)),
         )
         raise AssertionError(
-            f"Unstable screenshot after {PATIENCE}s, workers {busy}, first SVG difference at {at}"
+            f"Unstable screenshot after {PATIENCE}s, workers {busy}, first differing row {at + 1}"
         ) from None

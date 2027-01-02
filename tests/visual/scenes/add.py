@@ -129,7 +129,7 @@ async def _partly(scene: Scene) -> list[str]:
     async with _pictured(
         scene.size, run=saved_without_sheets, expected_newest=fingerprint_of(2)
     ) as desk:
-        await desk.wait_to_see("Review pages  r")
+        await desk.wait_to_see("Review pages  r", "none")
         await desk.click("none")
         await desk.press("right")
         await desk.wait_to_see("5 PDFs, 10 pages")

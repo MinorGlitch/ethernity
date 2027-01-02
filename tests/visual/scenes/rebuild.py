@@ -65,25 +65,19 @@ def _options(*keys: str) -> Take:
     return take
 
 
-def _look(title: str, found: OpenBackupSnapshot) -> Take:
-    async def take(scene: Scene) -> list[str]:
-        async with pictured_rebuild(scene.size, found) as desk:
-            await (_agree(desk) if found is BARE else desk.say_newest())
-            await desk.look(title)
-            return await scene.capture(desk.desk)
-
-    return take
-
-
 def _done(title: str, create: str, found: OpenBackupSnapshot) -> Take:
     async def take(scene: Scene) -> list[str]:
         async with pictured_rebuild(scene.size, found) as desk:
             await (_agree(desk) if found is BARE else desk.say_newest())
             await desk.look(title)
+            images = await scene.capture(desk.desk)
+            if desk.desk.app.size != scene.size:
+                await desk.desk.resize(*scene.size)
             await desk.click(create)
             await desk.desk.until(lambda: bool(desk.run.states), "the run")
             await desk.end("Your new backup is ready")
-            return await scene.capture(desk.desk)
+            images.extend(await scene.capture(desk.desk))
+            return images
 
     return take
 
@@ -95,12 +89,13 @@ SCENES = [
     Scene("bare-agreed", _bare_agreed),
     Scene("rebuild-lacking", _lacking, (USUAL_WINDOW, SMALLEST_WINDOW)),
     Scene("options-rebuild", _options("down", "left"), (USUAL_WINDOW, LARGE_WINDOW)),
-    Scene("rebuild-confirm", _look(MAKE_IT, WITH_SHEETS)),
-    Scene("bare-confirm", _look(PRINT_IT, BARE), (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW)),
-    Scene("rebuild-done", _done(MAKE_IT, "Create the PDFs", WITH_SHEETS)),
     Scene(
-        "bare-done",
+        "rebuild-confirm", _done(MAKE_IT, "Create the PDFs", WITH_SHEETS), then=("rebuild-done",)
+    ),
+    Scene(
+        "bare-confirm",
         _done(PRINT_IT, "Create 3 PDFs", BARE),
         (USUAL_WINDOW, SMALLEST_WINDOW, LARGE_WINDOW),
+        then=("bare-done",),
     ),
 ]

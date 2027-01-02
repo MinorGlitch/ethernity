@@ -14,7 +14,7 @@ from textual.containers import Container, VerticalScroll
 from ethernity.app.desk import palettes
 from ethernity.app.desk.app import DeskApp
 from ethernity.app.desk.backup_edits import edit_files
-from ethernity.app.desk.look import contrast, theme_of
+from ethernity.app.desk.look import DESK_THEME, contrast, theme_of
 from ethernity.app.desk.opening.backup_snapshot import Way
 from ethernity.app.desk.pictures.files import FilesFacts, FilesPicture
 from ethernity.app.desk.pictures.page import PageView
@@ -47,12 +47,19 @@ EVERY_LOOK = [palettes.USUAL, *READY_MADE]
 async def _wear(desk: Desk, name: str) -> None:
     """Take this theme while the desk is open, as Settings does."""
 
+    theme = DESK_THEME
     if name != palettes.USUAL:
         # With a name of its own, so that the app sees another theme each time.
         theme = replace(theme_of(palettes.find(name, Path("unused"))), name=name)
         desk.app.register_theme(theme)
-        desk.app.theme = name
-    await desk.settle()
+    desk.app.theme = theme.name
+    # The text is identical across themes. Wait for the stylesheet to reach the screen.
+    assert theme.background is not None
+    ground = Color.parse(theme.background)
+    await desk.until(
+        lambda: desk.app.current_theme == theme and desk.app.screen.styles.background == ground,
+        f"the colours of {name}",
+    )
 
 
 def _contrast(one: str, other: str) -> float:
@@ -223,6 +230,11 @@ async def test_a_spare_sheet_to_replace_can_be_seen(
 
 
 async def _check_spare(desk: Desk, subtests: pytest.Subtests) -> None:
+    def visible() -> bool:
+        cards = desk.app.screen.query(".card.-spare")
+        return bool(cards) and cards.first().is_on_screen
+
+    await desk.until(visible, "the first spare sheet on screen")
     for name in EVERY_LOOK:
         with subtests.test(theme=name):
             await _wear(desk, name)
@@ -241,11 +253,7 @@ async def test_a_list_of_ways_takes_the_colours_of_another_theme() -> None:
         await opened.wait_to_see("Open the files", "Add shards")
         await desk.press("tab", "down")
         for name in (*READY_MADE, palettes.USUAL):
-            if name == palettes.USUAL:
-                desk.app.theme = "ethernity-desk"
-                await desk.settle()
-            else:
-                await _wear(desk, name)
+            await _wear(desk, name)
             key = ways.get_visual_style("way-list--key").rich_style.color
             assert key is not None
             shown = [desk.colours_of(f" {letter} ")[0] for letter in "oa"]

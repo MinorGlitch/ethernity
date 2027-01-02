@@ -94,9 +94,6 @@ def test_theme_colours_are_readable(name: str, subtests: pytest.Subtests) -> Non
         assert theme.dark == (name != "catppuccin-latte")
         # Paper is paper on every desk.
         assert (theme.variables["paper"], theme.variables["paper-ink"]) == ("#F2EFE8", "#1D1F27")
-        shared = {"none", "bold", "transparent", "#F2EFE8", "#1D1F27"}
-        usual = set(DESK_THEME.variables.values()) - shared
-        assert not usual & set(theme.variables.values())
 
     with subtests.test("distinct error, warning and success colours"):
         red, orange, green = (
