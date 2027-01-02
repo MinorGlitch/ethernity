@@ -38,25 +38,22 @@ TEST_SHARD_SET_ID = b"s" * SHARD_SET_ID_LEN
 
 
 class TestSigning(unittest.TestCase):
-    def test_auth_payload_encodes_to_map(self) -> None:
+    def test_auth_payload_has_a_deterministic_wire_format(self) -> None:
         doc_hash = hashlib.blake2b(b"ciphertext", digest_size=32).digest()
         sign_priv, sign_pub = generate_signing_keypair()
         signature = sign_auth(doc_hash, sign_pub=sign_pub, sign_priv=sign_priv)
-        encoded = encode_auth_payload(doc_hash, sign_pub=sign_pub, signature=signature)
-        decoded = cbor2.loads(encoded)
-        self.assertIsInstance(decoded, dict)
-        self.assertEqual(decoded["version"], AUTH_VERSION)
-        self.assertIn("hash", decoded)
-        self.assertIn("pub", decoded)
-        self.assertIn("sig", decoded)
+        fields = {"version": 1, "hash": doc_hash, "pub": sign_pub, "sig": signature}
 
-    def test_auth_payload_encoding_is_deterministic(self) -> None:
-        doc_hash = hashlib.blake2b(b"ciphertext", digest_size=32).digest()
-        sign_priv, sign_pub = generate_signing_keypair()
-        signature = sign_auth(doc_hash, sign_pub=sign_pub, sign_priv=sign_priv)
-        first = encode_auth_payload(doc_hash, sign_pub=sign_pub, signature=signature)
-        second = encode_auth_payload(doc_hash, sign_pub=sign_pub, signature=signature)
-        self.assertEqual(first, second)
+        encoded = encode_auth_payload(doc_hash, sign_pub=sign_pub, signature=signature)
+        self.assertEqual(encoded, cbor2.dumps(fields, canonical=True))
+        self.assertEqual(
+            encode_auth_payload(doc_hash, sign_pub=sign_pub, signature=signature), encoded
+        )
+        decoded = decode_auth_payload(encoded)
+        self.assertEqual(decoded.version, 1)
+        self.assertEqual(decoded.doc_hash, doc_hash)
+        self.assertEqual(decoded.sign_pub, sign_pub)
+        self.assertEqual(decoded.signature, signature)
 
     def test_auth_sign_verify(self) -> None:
         doc_hash = hashlib.blake2b(b"ciphertext", digest_size=32).digest()
@@ -81,94 +78,29 @@ class TestSigning(unittest.TestCase):
         self.assertEqual((payload.doc_hash, payload.sign_pub), (doc_hash, sign_pub))
         self.assertTrue(verify_auth(doc_hash, sign_pub=sign_pub, signature=payload.signature))
 
-    def test_shard_sign_verify(self) -> None:
+    def test_shard_signatures_bind_the_share_index(self) -> None:
         doc_hash = hashlib.blake2b(b"ciphertext", digest_size=32).digest()
         sign_priv, sign_pub = generate_signing_keypair()
-        share = b"share-bytes"
-        signature = sign_shard(
-            doc_hash,
-            shard_version=SHARD_VERSION,
-            key_type=KEY_TYPE_PASSPHRASE,
-            threshold=2,
-            share_count=3,
-            share_index=1,
-            secret_len=9,
-            share=share,
-            shard_set_id=TEST_SHARD_SET_ID,
-            sign_pub=sign_pub,
-            sign_priv=sign_priv,
-        )
-        self.assertTrue(
-            verify_shard(
-                doc_hash,
-                shard_version=SHARD_VERSION,
-                key_type=KEY_TYPE_PASSPHRASE,
-                threshold=2,
-                share_count=3,
-                share_index=1,
-                secret_len=9,
-                share=share,
-                shard_set_id=TEST_SHARD_SET_ID,
-                sign_pub=sign_pub,
-                signature=signature,
-            )
-        )
-        self.assertFalse(
-            verify_shard(
-                doc_hash,
-                shard_version=SHARD_VERSION,
-                key_type=KEY_TYPE_PASSPHRASE,
-                threshold=2,
-                share_count=3,
-                share_index=2,
-                secret_len=9,
-                share=share,
-                shard_set_id=TEST_SHARD_SET_ID,
-                sign_pub=sign_pub,
-                signature=signature,
-            )
-        )
-
-    def test_legacy_shard_sign_verify(self) -> None:
-        doc_hash = hashlib.blake2b(b"ciphertext", digest_size=32).digest()
-        sign_priv, sign_pub = generate_signing_keypair()
-        share = b"share-bytes"
-        signature = sign_shard(
-            doc_hash,
-            shard_version=LEGACY_SHARD_VERSION,
-            key_type=KEY_TYPE_PASSPHRASE,
-            threshold=2,
-            share_count=3,
-            share_index=1,
-            secret_len=9,
-            share=share,
-            sign_pub=sign_pub,
-            sign_priv=sign_priv,
-        )
-        self.assertTrue(
-            verify_shard(
-                doc_hash,
-                shard_version=LEGACY_SHARD_VERSION,
-                key_type=KEY_TYPE_PASSPHRASE,
-                threshold=2,
-                share_count=3,
-                share_index=1,
-                secret_len=9,
-                share=share,
-                sign_pub=sign_pub,
-                signature=signature,
-            )
-        )
-
-    def test_auth_payload_roundtrip(self) -> None:
-        doc_hash = hashlib.blake2b(b"ciphertext", digest_size=32).digest()
-        sign_priv, sign_pub = generate_signing_keypair()
-        signature = sign_auth(doc_hash, sign_pub=sign_pub, sign_priv=sign_priv)
-        encoded = encode_auth_payload(doc_hash, sign_pub=sign_pub, signature=signature)
-        decoded = decode_auth_payload(encoded)
-        self.assertEqual(decoded.doc_hash, doc_hash)
-        self.assertEqual(decoded.sign_pub, sign_pub)
-        self.assertEqual(decoded.signature, signature)
+        for version in (LEGACY_SHARD_VERSION, SHARD_VERSION):
+            with self.subTest(version=version):
+                fields = {
+                    "shard_version": version,
+                    "key_type": KEY_TYPE_PASSPHRASE,
+                    "threshold": 2,
+                    "share_count": 3,
+                    "secret_len": 9,
+                    "share": b"share-bytes",
+                    "sign_pub": sign_pub,
+                }
+                if version == SHARD_VERSION:
+                    fields["shard_set_id"] = TEST_SHARD_SET_ID
+                signature = sign_shard(doc_hash, share_index=1, sign_priv=sign_priv, **fields)
+                self.assertTrue(
+                    verify_shard(doc_hash, share_index=1, signature=signature, **fields)
+                )
+                self.assertFalse(
+                    verify_shard(doc_hash, share_index=2, signature=signature, **fields)
+                )
 
     def test_encode_auth_payload_rejects_non_bytes_hash(self) -> None:
         sign_priv, sign_pub = generate_signing_keypair()

@@ -126,10 +126,16 @@ def test_optional_sheets_use_the_authenticated_root_and_approved_quorum(
     assert result.executed.final_dir == tmp_path / "published"
     assert not result.partial
     assert result.recovery_sheets.status == "created"
-    paths = result.recovery_sheets.paths
-    assert len(paths) == 3 and all(path.parent == folder for path in paths)
-    assert len(result.output_paths) == 5
-    assert result.recovery_check_paths == (result.executed.qr_document_path, *paths)
+    update_id = reviewed.encrypted.doc_id.hex()
+    root_id = backup.original.signature.doc_id.hex()
+    qr = tmp_path / "published" / f"qr_document-03-{update_id}.pdf"
+    guide = tmp_path / "published" / f"recovery_document-03-{update_id}.pdf"
+    paths = tuple(folder / f"shard-{root_id}-{number}-of-3.pdf" for number in (1, 2, 3))
+    assert result.recovery_sheets.paths == paths
+    assert result.output_paths == (qr, guide, *paths)
+    assert result.recovery_check_paths == (qr, *paths)
+    assert set(qr.parent.iterdir()) == {qr, guide}
+    assert set(folder.iterdir()) == set(paths)
     frames = load_shard_frames([], paths)
     assert all(frame.doc_id == backup.original.signature.doc_id for frame in frames)
     shards = [decode_shard_payload(frame.data) for frame in frames]

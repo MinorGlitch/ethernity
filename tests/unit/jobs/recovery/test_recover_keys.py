@@ -20,9 +20,14 @@ from unittest import mock
 
 import pytest
 
-from ethernity.crypto.sharding import ShardPayload
+from ethernity.crypto.sharding import (
+    LEGACY_SHARD_VERSION,
+    SHARD_VERSION,
+    ShardPayload,
+    decode_shard_payload,
+)
 from ethernity.crypto.signing import SHARD_SET_ID_LEN
-from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType
+from ethernity.encoding.framing import DOC_ID_LEN, Frame, FrameType, decode_frame, encode_frame
 from ethernity.jobs.shared.recovery import keys
 from tests.support.backups import PASSPHRASE, frame, shard_frame, small_backup
 
@@ -110,10 +115,23 @@ def test_rejects_invalid_shard_signature_in_strict_mode() -> None:
         )
 
 
-@pytest.mark.parametrize("order", [(0, 2), (0, 2, 1)], ids=["exact-threshold", "extra-share"])
-def test_signed_legacy_shards_recover_the_passphrase(order: tuple[int, ...]) -> None:
+@pytest.mark.parametrize(
+    "legacy, order",
+    [(True, (0, 2)), (True, (0, 2, 1)), (False, (1, 2))],
+    ids=["legacy-threshold", "legacy-extra", "current-threshold"],
+)
+def test_signed_shards_recover_the_passphrase(legacy: bool, order: tuple[int, ...]) -> None:
     backup = small_backup()
-    sheets = backup.sheets(legacy=True)
+    original = backup.sheets(legacy=legacy)
+    sheets = [decode_frame(encode_frame(sheet)) for sheet in original]
+    assert tuple(sheets) == original
+    shards = [decode_shard_payload(sheet.data) for sheet in sheets]
+    assert [shard.share_index for shard in shards] == [1, 2, 3]
+    assert {shard.version for shard in shards} == {
+        LEGACY_SHARD_VERSION if legacy else SHARD_VERSION
+    }
+    assert len({shard.shard_set_id for shard in shards}) == 1
+    assert (shards[0].shard_set_id is None) == legacy
     recovered = keys.passphrase_from_shard_frames(
         [sheets[index] for index in order],
         expected_doc_id=backup.original.signature.doc_id,

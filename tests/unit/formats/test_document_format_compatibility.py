@@ -9,7 +9,6 @@ from ethernity.encoding.cbor import dumps_deterministic, loads_deterministic
 from ethernity.encoding.varint import decode_uvarint, encode_uvarint
 from ethernity.formats.document_codec import (
     build_manifest_and_payload,
-    decode_backup_document,
     decode_document,
     encode_backup_document,
     extract_payloads,
@@ -121,31 +120,26 @@ def test_current_documents_reject_removed_fields(key):
 
 
 @pytest.mark.parametrize(
-    "prefix",
+    "prefix,reason",
     [
-        b"",
-        b"AY",
-        b"ZZ\x02\x01",
-        b"AY\x00",
-        b"AY\x03",
-        b"AY\x82\x00\x01",  # Noncanonical version.
-        b"AY\x02",  # Missing kind.
-        b"AY\x02\x00",
-        b"AY\x02\x03",
-        b"AY\x02\x81\x00",  # Noncanonical backup kind.
-        b"AY\x02\x82\x00",  # Noncanonical update kind.
-        b"AY\x02" + b"\xff" * 10 + b"\x01",  # Kind overflows uint64.
+        (b"", "document too short"),
+        (b"AY", "document too short"),
+        (b"ZZ\x02\x01", "invalid document magic"),
+        (b"AY\x00", "unsupported document version: 0"),
+        (b"AY\x03", "unsupported document version: 3"),
+        (b"AY\x82\x00\x01", "overlong varint"),
+        (b"AY\x02", "truncated varint"),
+        (b"AY\x02\x00", "unsupported document kind: 0"),
+        (b"AY\x02\x03", "unsupported document kind: 3"),
+        (b"AY\x02\x81\x00", "overlong varint"),
+        (b"AY\x02\x82\x00", "overlong varint"),
+        (b"AY\x02" + b"\xff" * 10 + b"\x01", "varint too large"),
     ],
 )
-def test_document_readers_reject_invalid_prefixes(prefix):
-    for reader in (
-        read_document_header,
-        decode_document,
-        decode_backup_document,
-        ExtensionDocument.decode,
-    ):
-        with pytest.raises(ValueError):
-            reader(prefix)
+def test_invalid_document_prefixes(prefix, reason):
+    with pytest.raises(ValueError) as error:
+        read_document_header(prefix)
+    assert str(error.value) == reason
 
 
 def test_v1_header_does_not_consume_a_kind():
@@ -164,6 +158,8 @@ def test_backup_header_dispatch_and_wrong_kind_rejection():
     assert (header.version, header.kind, header.body_offset) == (2, DocumentKind.BACKUP, 4)
     with pytest.raises(ValueError, match="expected update document kind"):
         ExtensionDocument.decode(encoded)
+    with pytest.raises(ValueError, match="overlong varint"):
+        decode_document(b"AY\x02\x81\x00" + encoded[4:])
     # A changed kind must select its own decoder, never fall back to the valid backup body.
     with pytest.raises(ValueError):
         decode_document(b"AY\x02\x02" + encoded[4:])

@@ -47,18 +47,16 @@ def test_renamed_scans_can_be_extended_directly_and_combined_with_text_inputs(
     mode: UpdateMode,
 ) -> None:
     source = tmp_path / "source"
-    original = tmp_path / "original" / small_root.name
     scans = tmp_path / "scans"
     first_output = tmp_path / "independent-first-update"
     second_output = tmp_path / "unrelated-second-update"
     recovered = tmp_path / "recovered"
     source.mkdir()
     scans.mkdir()
-    shutil.copytree(small_root, original)
 
-    root_snapshot = _snapshot_tree(original)
     renamed_root = scans / "camera-page.pdf"
-    shutil.copy2(original / "qr_document.pdf", renamed_root)
+    shutil.copy2(small_root / "qr_document.pdf", renamed_root)
+    before = _snapshot_tree(scans)
     (source / "alpha.txt").write_text("extension-alpha", encoding="utf-8")
     (source / "beta.txt").write_text("extension-beta", encoding="utf-8")
     first = _run_add_files(
@@ -73,14 +71,15 @@ def test_renamed_scans_can_be_extended_directly_and_combined_with_text_inputs(
     }
     assert len(PdfReader(first.recovery_document_path).pages) >= 1
     assert first.final_dir == first_output
-    assert _snapshot_tree(original) == root_snapshot
-    assert not (original / "extensions").exists()
+    assert _snapshot_tree(scans) == before
+    assert not (scans / "extensions").exists()
     first_snapshot = _snapshot_tree(first_output)
     frames = frames_from_scan([str(first.qr_document_path)])
-    first_text = write_codes(tmp_path / "pasted-update.txt", reversed(frames))
-    moved_root = tmp_path / "relocated" / "arbitrary-name.pdf"
+    first_text = write_codes(scans / "pasted-update.txt", reversed(frames))
+    moved_root = scans / "relocated" / "arbitrary-name.pdf"
     moved_root.parent.mkdir()
     renamed_root.rename(moved_root)
+    before = _snapshot_tree(scans)
     (source / "later.txt").write_text("direct second update", encoding="utf-8")
     appended = _run_add_files(
         source,
@@ -89,10 +88,12 @@ def test_renamed_scans_can_be_extended_directly_and_combined_with_text_inputs(
         payloads_file=first_text,
         expected_head_doc_hash=first.doc_hash.hex(),
     )
+    assert _snapshot_tree(scans) == before
     loose_first = scans / "z.pdf"
     loose_second = scans / "a.pdf"
     shutil.copy2(first.qr_document_path, loose_first)
     shutil.copy2(appended.qr_document_path, loose_second)
+    before = _snapshot_tree(scans)
     _run_recover(
         [loose_second, moved_root]
         if mode == UpdateMode.CUMULATIVE
@@ -100,7 +101,7 @@ def test_renamed_scans_can_be_extended_directly_and_combined_with_text_inputs(
         recovered,
         expected_head_doc_hash=appended.doc_hash.hex(),
     )
-    assert _snapshot_tree(original) == root_snapshot
+    assert _snapshot_tree(scans) == before
     assert _snapshot_tree(first_output) == first_snapshot
     expected_guidance = (
         "you need no earlier update"

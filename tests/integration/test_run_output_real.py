@@ -402,7 +402,7 @@ def _file_changes(
     after: Mapping[str, bytes | None],
     designs: Mapping[str, str],
     printed: str,
-) -> str:
+) -> tuple[str, list[ShardPayload]]:
     """Return a line for each file that a run made, changed or took away, with what is in it now.
 
     A new folder only has a line when there is nothing in it.
@@ -412,25 +412,31 @@ def _file_changes(
     made = after.keys() - before.keys() - filled
     changed = {path for path in before.keys() & after if before[path] != after[path]}
     lines = [f"gone {path}" for path in before.keys() - after.keys()]
-    for path in made | changed:
+    recovery = []
+    for path in sorted(made | changed):
         data = after[path]
         line = f"{'made' if path in made else 'changed'} {path}"
         if data is not None and data.startswith(b"%PDF"):
             name = Path(path).name
-            line += ": " + _pdf_facts(name, data, designs[name], printed)
+            facts, shards = _pdf_facts(name, data, designs[name], printed)
+            line += ": " + facts
+            if name.startswith("shard-"):
+                recovery.extend(shards)
         elif data is not None and not path.endswith(".html"):
             line += f": {ascii(data.decode())}"
         lines.append(line)
-    return "".join(f"{line}\n" for line in sorted(lines))
+    return "".join(f"{line}\n" for line in sorted(lines)), recovery
 
 
-def _pdf_facts(name: str, data: bytes, design: str, printed: str) -> str:
+def _pdf_facts(name: str, data: bytes, design: str, printed: str) -> tuple[str, list[ShardPayload]]:
     """Check paper and QR contents on the published PDF and design at the renderer boundary."""
     pages = PdfReader(io.BytesIO(data)).pages
     [size] = {(round(page.mediabox.width), round(page.mediabox.height)) for page in pages}
     facts = [PAPERS[size], design]
+    shards = []
     if name.startswith(PAGES_OF_A_BACKUP):
         frames = _frames_in(pages)
+        shards = _shards_in(frames)
         if name.startswith("qr_document"):
             assert _fingerprint(frames) in printed
         kinds = [frame.frame_type for frame in frames]
@@ -440,10 +446,10 @@ def _pdf_facts(name: str, data: bytes, design: str, printed: str) -> str:
             *(
                 f"{shard.key_type} shard {shard.share_index}, needs {shard.threshold} of"
                 f" {shard.share_count}"
-                for shard in _shards_in(frames)
+                for shard in shards
             ),
         ]
-    return ", ".join(facts)
+    return ", ".join(facts), shards
 
 
 def _count(number: int, word: str) -> str:
@@ -554,6 +560,7 @@ def test_a_refused_rebuild_prints_what_was_recorded_and_makes_nothing(
     assert made == []
 
 
+@pytest.mark.usefixtures("reuse_qr_images")
 @pytest.mark.parametrize("command", KITS)
 def test_a_kit_prints_what_was_recorded(command: str, working_folder: Path) -> None:
     assert _run(command) == REBUILDS_AND_KITS[command]
@@ -573,6 +580,8 @@ def run_inputs(
     command: str, samples: Samples, transcript_folder: Path, request: pytest.FixtureRequest
 ) -> dict[str, str]:
     """Only print a real backup or update if this command reads it."""
+    if "print-kit" in command.split():
+        request.getfixturevalue("reuse_qr_images")
     folder = transcript_folder
     names = samples.copy_inputs(command, folder)
     fingerprints = dict(samples.fingerprints)
@@ -619,25 +628,31 @@ def test_a_run_prints_and_writes_what_was_recorded(
     if sys.platform == "win32":
         printed = _run(command)
         assert printed.endswith("--- exit 0\n"), printed
+        shards = _shards_of(sorted(transcript_folder.rglob("shard-*-of-5.pdf")))
     else:
-        _check_transcript(command, run_inputs, transcript_folder)
+        shards = _check_transcript(command, run_inputs, transcript_folder)
     if command in THREE_OF_FIVE:
-        _check_shards(command, transcript_folder)
+        _check_shards(command, transcript_folder, shards)
 
 
-def _check_transcript(command: str, run_inputs: dict[str, str], folder: Path) -> None:
+def _check_transcript(command: str, run_inputs: dict[str, str], folder: Path) -> list[ShardPayload]:
     before = _files_in(folder)
     typed = command
     for name, fingerprint in run_inputs.items():
         typed = typed.replace(_fingerprint_words(name), fingerprint)
-    with patch.object(
-        document, "render_document_plan", wraps=document.render_document_plan
-    ) as render:
+    designs = {}
+    if ".pdf:" in MORE_RUNS[command]:
+        with patch.object(
+            document, "render_document_plan", wraps=document.render_document_plan
+        ) as render:
+            printed = _run(typed)
+        designs = {
+            Path(inputs.output_path).name: inputs.design_name
+            for (inputs,), _ in render.call_args_list
+        }
+    else:
         printed = _run(typed)
-    designs = {
-        Path(inputs.output_path).name: inputs.design_name for (inputs,), _ in render.call_args_list
-    }
-    changes = _file_changes(before, _files_in(folder), designs, printed)
+    changes, shards = _file_changes(before, _files_in(folder), designs, printed)
     text = f"{printed}--- files\n{changes}"
     text = text.replace(folder.as_posix(), FOLDER)
     for name, fingerprint in run_inputs.items():
@@ -648,6 +663,7 @@ def _check_transcript(command: str, run_inputs: dict[str, str], folder: Path) ->
         text = _name_sample(text, "new", fingerprint)
     assert not re.search(r"\b[0-9a-f]{16}\b", text), f"An unknown id in {text}"
     assert text == MORE_RUNS[command]
+    return shards
 
 
 def test_recorded_commands_cover_each_operation() -> None:
@@ -674,7 +690,7 @@ def test_recorded_commands_cover_each_operation() -> None:
     )
 
 
-def _check_shards(command: str, working_folder: Path) -> None:
+def _check_shards(command: str, working_folder: Path, payloads: list[ShardPayload]) -> None:
     """Try the five printed sheets against their original backup, below and at threshold."""
     if command.startswith("backup "):
         [scan] = working_folder.glob("made/*/qr_document.pdf")
@@ -690,8 +706,8 @@ def _check_shards(command: str, working_folder: Path) -> None:
 
     shards = sorted(working_folder.rglob("shard-*-of-5.pdf"))
     options = [f"--recovery-document {shard.relative_to(working_folder)}" for shard in shards]
-    assert len(options) == 5
-    assert recover_passphrase(_shards_of(shards)) == passphrase
+    assert len(options) == len(payloads) == 5
+    assert recover_passphrase(payloads) == passphrase
     restore = f"restore --scan {scan.relative_to(working_folder)} --output restored --yes"
 
     with_two = _run(f"{restore} {' '.join(options[:2])}")

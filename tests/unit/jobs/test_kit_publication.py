@@ -20,6 +20,7 @@ from ethernity.jobs.shared.issues import JobValidationError
 from ethernity.qr.codec import QrConfig
 from ethernity.render.backend_dispatch import render_frames_to_pdf
 from ethernity.render.errors import RenderValidationError
+from ethernity.render.types import RenderInputs, RenderResult
 
 pytestmark = pytest.mark.slow
 
@@ -51,6 +52,39 @@ def _create_kit(path: Path, *, config: AppConfig = _CONFIG, save_html: bool = Fa
         return create_kit(request)
 
 
+@pytest.fixture(scope="module")
+def verified_kit(tmp_path_factory: pytest.TempPathFactory) -> tuple[bytes, RenderResult]:
+    """Print and check the same small kit once for the file installation tests."""
+    path = tmp_path_factory.mktemp("sample") / "kit.pdf"
+    with mock.patch.object(service, "_load_kit_bundle", return_value=_KIT_WITH_A_PROGRAM):
+        inputs, _ = service._kit_inputs(
+            KitRequest(chunk_size=1200).count_key(), _CONFIG, path, service.build_kit_qr_payloads
+        )
+    result = render_frames_to_pdf(inputs)
+    service.validate_rendered_pdf_document(inputs=inputs, result=result, document_label="sample")
+    return path.read_bytes(), result
+
+
+@pytest.fixture
+def kit_to_save(
+    tmp_path: Path, verified_kit: tuple[bytes, RenderResult], built_kit, monkeypatch
+) -> KitRequest:
+    """Give each race its own staged copy. The real permission checks and installs still run."""
+    pdf, result = verified_kit
+    built_kit.return_value = _KIT_WITH_A_PROGRAM
+
+    def stage(inputs: RenderInputs) -> RenderResult:
+        Path(inputs.output_path).write_bytes(pdf)
+        return result
+
+    def check_copy(*, inputs: RenderInputs, **_) -> None:
+        assert Path(inputs.output_path).read_bytes() == pdf
+
+    monkeypatch.setattr(service, "render_frames_to_pdf", stage)
+    monkeypatch.setattr(service, "validate_rendered_pdf_document", check_copy)
+    return KitRequest(output_path=tmp_path / "kit.pdf", chunk_size=1200, save_html=True)
+
+
 @pytest.mark.parametrize("filename", ["kit.pdf", "kit.html"])
 def test_a_file_cannot_be_replaced_without_consent(tmp_path: Path, filename: str) -> None:
     request = KitRequest(output_path=tmp_path / "kit.pdf", save_html=True)
@@ -79,10 +113,9 @@ def test_an_invalid_output_is_refused_before_any_files_are_created(tmp_path: Pat
 
 
 def test_a_file_appearing_before_publication_is_not_replaced(
-    tmp_path: Path, built_kit: mock.Mock
+    tmp_path: Path, kit_to_save: KitRequest
 ) -> None:
-    built_kit.return_value = _KIT_WITH_A_PROGRAM
-    destination = tmp_path / "kit.pdf"
+    destination = kit_to_save.output_path
 
     def another_writer(event: events.Event) -> None:
         if event is events.Phase.SAVE:
@@ -92,7 +125,7 @@ def test_a_file_appearing_before_publication_is_not_replaced(
         events.event_session(another_writer),
         pytest.raises(JobValidationError, match="There is now a file"),
     ):
-        create_kit(KitRequest(output_path=destination, save_html=True))
+        create_kit(kit_to_save)
     assert destination.read_bytes() == b"arrived while printing"
     assert list(tmp_path.iterdir()) == [destination]
 
@@ -102,12 +135,12 @@ def test_a_file_appearing_before_publication_is_not_replaced(
 )
 def test_a_file_appearing_at_installation_survives(
     tmp_path: Path,
-    built_kit: mock.Mock,
+    kit_to_save: KitRequest,
     monkeypatch: pytest.MonkeyPatch,
     save_html: bool,
     competing_name: str,
 ) -> None:
-    built_kit.return_value = _KIT_WITH_A_PROGRAM
+    kit_to_save.save_html = save_html
     pdf, html = tmp_path / "kit.pdf", tmp_path / "kit.html"
     competing = tmp_path / competing_name
     rename = service._rename_new
@@ -122,7 +155,7 @@ def test_a_file_appearing_at_installation_survives(
 
     monkeypatch.setattr(service, "_rename_new", race)
     with pytest.raises(JobValidationError, match="There is now a file"):
-        create_kit(KitRequest(output_path=pdf, save_html=save_html))
+        create_kit(kit_to_save)
     assert {path: path.read_bytes() for path in tmp_path.iterdir()} == {competing: b"other writer"}
 
 
@@ -206,9 +239,10 @@ def test_an_unknown_destination_is_refused_even_when_replacement_is_allowed(
 
 
 def test_a_kit_moved_away_after_saving_is_not_listed_as_an_available_document(
-    tmp_path: Path,
+    tmp_path: Path, kit_to_save: KitRequest
 ) -> None:
-    destination = tmp_path / "kit.pdf"
+    kit_to_save.may_replace = True
+    kit_to_save.save_html = False
     move = Path.replace
 
     def save_then_move(path: Path, target: Path):
@@ -216,9 +250,10 @@ def test_a_kit_moved_away_after_saving_is_not_listed_as_an_available_document(
         target.rename(tmp_path / "moved.pdf")
 
     with mock.patch.object(Path, "replace", save_then_move):
-        result = _create_kit(destination)
+        result = create_kit(kit_to_save)
     assert result.documents == ()
-    assert result.output_paths == (destination,)
+    assert result.output_paths == (kit_to_save.output_path,)
+    assert (tmp_path / "moved.pdf").is_file()
 
 
 @pytest.fixture
@@ -249,7 +284,10 @@ def test_a_kit_that_can_not_be_drawn_leaves_the_old_one_and_nothing_else(tmp_pat
     assert set(tmp_path.iterdir()) == {destination}
 
 
-def test_a_folder_appearing_at_the_html_path_is_left_in_place(tmp_path: Path) -> None:
+def test_a_folder_appearing_at_the_html_path_is_left_in_place(
+    tmp_path: Path, kit_to_save: KitRequest
+) -> None:
+    kit_to_save.may_replace = True
     html = tmp_path / "kit.html"
 
     def another_writer(event: events.Event) -> None:
@@ -257,7 +295,7 @@ def test_a_folder_appearing_at_the_html_path_is_left_in_place(tmp_path: Path) ->
             html.mkdir()
 
     with events.event_session(another_writer), pytest.raises(IsADirectoryError):
-        _create_kit(tmp_path / "kit.pdf", save_html=True)
+        create_kit(kit_to_save)
     assert list(tmp_path.iterdir()) == [html]
     assert html.is_dir()
 
@@ -265,8 +303,13 @@ def test_a_folder_appearing_at_the_html_path_is_left_in_place(tmp_path: Path) ->
 @pytest.mark.parametrize("existing", [False, True])
 @pytest.mark.parametrize("busy", ["kit.pdf", "kit.html"])
 def test_failed_publication_leaves_both_destinations_unchanged(
-    tmp_path: Path, existing: bool, busy: str, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    existing: bool,
+    busy: str,
+    monkeypatch: pytest.MonkeyPatch,
+    kit_to_save: KitRequest,
 ) -> None:
+    kit_to_save.may_replace = True
     pdf, html = tmp_path / "kit.pdf", tmp_path / "kit.html"
     before = {pdf: b"old PDF", html: b"old web page"} if existing else {}
     for path, data in before.items():
@@ -280,7 +323,7 @@ def test_failed_publication_leaves_both_destinations_unchanged(
 
     monkeypatch.setattr(Path, "replace", refuse_publication)
     with pytest.raises(PermissionError, match="file is busy"):
-        _create_kit(pdf, save_html=True)
+        create_kit(kit_to_save)
     assert {path: path.read_bytes() for path in tmp_path.iterdir()} == before
 
 

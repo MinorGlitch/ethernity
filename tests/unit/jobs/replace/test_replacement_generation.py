@@ -9,7 +9,9 @@ from unittest.mock import Mock
 import pytest
 
 from ethernity.core.execution_control import ExecutionControl, OperationCancelled, execution_session
+from ethernity.crypto import sharding
 from ethernity.crypto.signing import derive_public_key
+from ethernity.encoding.framing import decode_frame, encode_frame
 from ethernity.jobs.replace import service
 from ethernity.jobs.replace.request import ReplacementRecoveryRequest
 from ethernity.jobs.shared import events, recovery_sheets, shard_rendering
@@ -63,7 +65,8 @@ def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, remember_decryption) ->
 
     def render(inputs: RenderInputs) -> RenderResult:
         rendered.append(inputs)
-        Path(inputs.output_path).write_bytes(b"rendered document")
+        (frame,) = inputs.frames
+        Path(inputs.output_path).write_bytes(encode_frame(frame))
         return RenderResult()
 
     monkeypatch.setattr(shard_rendering.backend_dispatch, "render_frames_to_pdf", render)
@@ -79,12 +82,16 @@ def test_replacement_publishes_both_or_either_document_group(
     if not signing:
         run.request.set_signing_key_sheets(False)
     result = run.execute()
-    paths = result.shard_paths + result.signing_key_shard_paths
-    total = (3 if passphrase else 0) + (2 if signing else 0)
-    assert len(paths) == total
+    recovery, keys = result.shard_paths, result.signing_key_shard_paths
+    assert (len(recovery), len(keys)) == (3 if passphrase else 0, 2 if signing else 0)
+    paths = recovery + keys
+    total = len(paths)
     assert result.output_dir == run.parent / "replacement"
-    assert all(path.parent == result.output_dir for path in paths)
-    assert all(path.read_bytes() == b"rendered document" for path in paths)
+    assert set(result.output_dir.iterdir()) == set(paths)
+    assert [(doc.path, doc.kind) for doc in result.documents] == [
+        *((path, "sheet") for path in recovery),
+        *((path, "signing_sheet") for path in keys),
+    ]
     assert not list(run.parent.glob(".staging-*"))
     backup = small_backup(updates=2)
     assert result.doc_id == backup.original.signature.doc_id
@@ -96,7 +103,21 @@ def test_replacement_publishes_both_or_either_document_group(
     assert [Path(inputs.output_path).name for inputs in run.rendered] == [
         path.name for path in paths
     ]
-    assert all(inputs.frames[0].doc_id == result.doc_id for inputs in run.rendered)
+    for group, role, threshold in (
+        (recovery, sharding.KEY_TYPE_PASSPHRASE, 2),
+        (keys, sharding.KEY_TYPE_SIGNING_SEED, 1),
+    ):
+        for index, path in enumerate(group, start=1):
+            frame = decode_frame(path.read_bytes())
+            assert frame.doc_id == result.doc_id
+            shard = sharding.decode_shard_payload(frame.data)
+            assert shard.doc_hash == result.doc_hash
+            assert shard.key_type == role
+            assert (shard.share_index, shard.threshold, shard.share_count) == (
+                index,
+                threshold,
+                len(group),
+            )
     assert all(inputs.origin.kind == "replacement_recovery" for inputs in run.rendered)
     progress = run.progress()
     assert [event.current for event in progress] == list(range(1, total + 1))

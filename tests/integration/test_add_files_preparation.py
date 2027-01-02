@@ -13,6 +13,7 @@
 # You should have received a copy of the GNU General Public License along with this program.
 # If not, see <https://www.gnu.org/licenses/>.
 
+import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -317,16 +318,26 @@ def test_conflicting_update_paths_require_a_new_backup(
 
 
 def test_selected_file_diff_uses_latest_reconstructed_content(tmp_path: Path) -> None:
-    selected = tmp_path / "alpha.txt"
-    selected.write_bytes(b"next alpha")
+    backup = backups.small_backup(updates=1, changing=True)
+    selected = tmp_path / "notes.txt"
+    request = _request(
+        input_paths=[selected],
+        payloads_file=backups.write_codes(tmp_path / "chain.txt", backup.signed),
+        passphrase=backups.PASSPHRASE,
+    )
+    # Both versions have the same size and timestamp. Only the bytes distinguish them.
+    selected.write_bytes(backups.CHANGES[0]["notes.txt"])
+    os.utime(selected, (1, 1))
+    with pytest.raises(AddFilesError) as unchanged:
+        prepare_add_files_run(request)
+    assert unchanged.value.code == issue_codes.ADD_FILES_NO_CHANGES
 
-    resolved = prepare_add_files_run(_request(input_paths=[selected]))
-
-    assert resolved.diff.changed_paths == ("alpha.txt",)
+    selected.write_bytes(backups.FILES["notes.txt"])
+    os.utime(selected, (1, 1))
+    resolved = prepare_add_files_run(request)
+    assert resolved.diff.changed_paths == ("notes.txt",)
     assert resolved.diff.new_paths == ()
-    assert resolved.selected_input.input_files[0].data == b"next alpha"
-    assert resolved.source.chain.head_index == 1
-    assert resolved.source.chain.head_doc_hash.hex() == _hash(_frames(name="extension_01"))
+    assert resolved.source.chain.head_doc_hash == backup.updates[0].doc_hash
 
 
 def test_directory_scope_omissions_remain_a_domain_error(tmp_path: Path) -> None:

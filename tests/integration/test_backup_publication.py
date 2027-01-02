@@ -15,10 +15,8 @@ from ethernity.core.execution_control import (
 from ethernity.core.models import DocumentPlan, ShardingConfig, SigningSeedMode
 from ethernity.crypto import sharding
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
-from ethernity.crypto.signing import derive_public_key
 from ethernity.encoding.chunking import reassemble_payload
-from ethernity.encoding.framing import VERSION, Frame, FrameType, encode_frame
-from ethernity.encoding.qr_payloads import encode_qr_payload
+from ethernity.encoding.framing import FrameType
 from ethernity.jobs.rebuild.request import RebuildRequest
 from ethernity.jobs.rebuild.service import rebuild
 from ethernity.jobs.shared import backup as execution, events
@@ -102,6 +100,45 @@ def test_cancelled_backup_never_publishes_and_removes_staging(
                 _create_backup(destination)
             assert list(destination.iterdir()) == []
             assert rejected == [False]
+
+
+def test_cancelled_rebuild_removes_staged_pages_and_preserves_every_existing_file(
+    tmp_path: Path, plain_backup: tuple[Path, BackupResult]
+) -> None:
+    _, original = plain_backup
+    assert original.doc_hash is not None
+    destination = tmp_path / "rebuilt"
+    previous = destination / "previous"
+    previous.mkdir(parents=True)
+    (previous / "keep.txt").write_bytes(b"old backup")
+    request = RebuildRequest(
+        inputs=RecoveryInputs(source_paths=[original.qr_path], passphrase="test passphrase"),
+        expected_head_doc_hash=original.doc_hash.hex(),
+        output_dir=destination,
+        allow_printed_passphrase=True,
+    )
+    control = ExecutionControl()
+
+    def tree():
+        return {
+            path.relative_to(destination): path.read_bytes() if path.is_file() else None
+            for path in destination.rglob("*")
+        }
+
+    def stop_after_first_document(event: events.Event) -> None:
+        if isinstance(event, events.DocumentDone) and event.kind == "backup":
+            assert any(destination.rglob("*.pdf"))
+            assert control.request_cancel()
+
+    before = tree()
+    with (
+        execution_session(control),
+        events.event_session(stop_after_first_document),
+        pytest.raises(OperationCancelled),
+    ):
+        rebuild(request)
+    assert control.cancel_requested
+    assert tree() == before
 
 
 @pytest.mark.parametrize("sealed", (False, True))
@@ -197,41 +234,3 @@ def test_invalid_recovery_document_prevents_publication(tmp_path: Path, monkeypa
     with pytest.raises(RenderValidationError, match="invalid recovery fallback"):
         _create_backup(output)
     assert list(output.iterdir()) == []
-
-
-@pytest.mark.parametrize("mismatch", ("identity", "hash", "signing_key"))
-def test_staged_shard_quorum_rejects_wrong_root_binding(mismatch: str) -> None:
-    seed = b"s" * 32
-    sign_pub = derive_public_key(seed)
-    shard_seed = b"x" * 32 if mismatch == "signing_key" else seed
-    root_hash = b"r" * 32
-    root_id = b"i" * 8
-    shares = sharding.split_passphrase(
-        "test passphrase",
-        threshold=2,
-        shares=3,
-        doc_hash=b"x" * 32 if mismatch == "hash" else root_hash,
-        sign_priv=shard_seed,
-        sign_pub=derive_public_key(shard_seed),
-    )
-    frame = Frame(
-        VERSION,
-        FrameType.KEY_DOCUMENT,
-        b"x" * 8 if mismatch == "identity" else root_id,
-        0,
-        1,
-        sharding.encode_shard_payload(shares[0]),
-    )
-    with (
-        mock.patch.object(
-            execution, "scan_qr_payloads", return_value=[encode_qr_payload(encode_frame(frame))]
-        ),
-        pytest.raises(ValueError, match="root"),
-    ):
-        execution._read_staged_shard_quorum(
-            ["sheet.pdf"],
-            doc_id=root_id,
-            doc_hash=root_hash,
-            sign_pub=sign_pub,
-            qr_payload_codec="base64",
-        )

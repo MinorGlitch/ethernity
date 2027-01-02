@@ -516,24 +516,18 @@ def test_decode_manifest_rejects_manifest_cbor_bound_overflow() -> None:
 
 
 def test_manifest_file_limit_is_inclusive() -> None:
-    files = tuple(replace(ENTRY, path=f"f{i}.txt") for i in range(MAX_MANIFEST_FILES))
-    manifest = BackupManifest(created_at=0.0, signing_seed=None, files=files)
-    assert len(decode_manifest(encode_manifest(manifest)).files) == MAX_MANIFEST_FILES
-    with pytest.raises(ValueError, match="MAX_MANIFEST_FILES"):
-        encode_manifest(replace(manifest, files=(*files, ENTRY)))
-
-
-def test_many_files_manifest() -> None:
     parts = [
-        BackupFile(path=f"file_{i:03d}.txt", data=f"content {i}".encode(), mtime=i)
-        for i in range(100)
+        BackupFile(path=f"file_{i:04d}.txt", data=f"content {i}".encode(), mtime=i)
+        for i in range(MAX_MANIFEST_FILES)
     ]
     manifest, payload = build_manifest_and_payload(
         parts, sealed=False, created_at=0.0, signing_seed=TEST_SIGNING_SEED
     )
-    assert len(manifest.files) == 100
+    assert len(manifest.files) == MAX_MANIFEST_FILES
     encoded = encode_backup_document(payload, manifest)
     assert decode_backup_document(encoded) == (manifest, payload)
+    with pytest.raises(ValueError, match="MAX_MANIFEST_FILES"):
+        encode_manifest(replace(manifest, files=(*manifest.files, ENTRY)))
 
 
 def test_backup_requires_input_files() -> None:

@@ -13,65 +13,50 @@
 # You should have received a copy of the GNU General Public License along with this program.
 # If not, see <https://www.gnu.org/licenses/>.
 
-import unittest
+from pathlib import Path
 
-from ethernity.crypto.document_identity import doc_hash_from_ciphertext
-from ethernity.formats.document_codec import build_manifest_and_payload, encode_backup_document
-from ethernity.formats.manifest import BackupFile
+import pytest
+
 from ethernity.jobs.shared import issue_codes
 from ethernity.jobs.shared.events import CommandError
 from ethernity.jobs.shared.recovery.service import execute_recover_plan
-from ethernity.jobs.shared.recovery.source_state import recovery_source_fields
-from tests.support.backups import encrypt_quickly, recovery_plan
+from tests.support.backups import FILES, recovery_plan, small_backup
 
 
-class TestRecoverExecution(unittest.TestCase):
-    def test_execute_recover_plan_rejects_root_signing_key_mismatch(self) -> None:
-        manifest, payload = build_manifest_and_payload(
-            (BackupFile(path="a.txt", data=b"root", mtime=1),),
-            sealed=False,
-            signing_seed=b"\x33" * 32,
-            input_origin="file",
-            input_roots=(),
-        )
-        plaintext = encode_backup_document(payload, manifest)
-        ciphertext = encrypt_quickly(plaintext, "secret")
-        plan = recovery_plan(
-            ciphertext,
-            passphrase="secret",
-            signing_seed=b"\x77" * 32,
-            source=recovery_source_fields("QR payloads", "payloads.txt", (), ()),
-        )
+def test_a_pinned_root_restores_every_file_and_reports_the_signed_result(tmp_path: Path) -> None:
+    folder = tmp_path / "restored"
+    plan = recovery_plan(
+        output_path=str(folder), expected_head_doc_hash=small_backup().original.fingerprint
+    )
+    result = execute_recover_plan(plan)
+    assert result.signing_key_verified
+    assert dict(result.files) == {name: len(data) for name, data in FILES.items()}
+    assert set(result.output_paths) == {folder / name for name in FILES}
+    assert {
+        path.relative_to(folder).as_posix(): path.read_bytes()
+        for path in folder.rglob("*")
+        if path.is_file()
+    } == FILES
 
-        with self.assertRaisesRegex(
-            ValueError,
-            "embedded signing seed does not match the verified root AUTH signing key",
-        ):
-            execute_recover_plan(plan)
 
-    def test_execute_recover_plan_rejects_unexpected_root_head(self) -> None:
-        signing_seed = b"\x33" * 32
-        manifest, payload = build_manifest_and_payload(
-            (BackupFile(path="a.txt", data=b"root", mtime=1),),
-            sealed=False,
-            signing_seed=signing_seed,
-            input_origin="file",
-            input_roots=(),
-        )
-        plaintext = encode_backup_document(payload, manifest)
-        ciphertext = encrypt_quickly(plaintext, "secret")
-        doc_hash = doc_hash_from_ciphertext(ciphertext)
-        plan = recovery_plan(
-            ciphertext,
-            passphrase="secret",
-            signing_seed=signing_seed,
-            expected_head_doc_hash="aa" * 32,
-            source=recovery_source_fields("QR payloads", "payloads.txt", (), ()),
-        )
+def test_a_different_signer_than_the_embedded_key_blocks_restore(tmp_path: Path) -> None:
+    folder = tmp_path / "restored"
+    plan = recovery_plan(
+        small_backup().original.ciphertext, signing_seed=b"x" * 32, output_path=str(folder)
+    )
+    with pytest.raises(
+        ValueError, match="embedded signing seed does not match the verified root AUTH signing key"
+    ):
+        execute_recover_plan(plan)
+    assert not folder.exists()
 
-        with self.assertRaises(CommandError) as caught:
-            execute_recover_plan(plan)
 
-        self.assertEqual(caught.exception.code, issue_codes.RECOVERY_HEAD_UNTRUSTED)
-        self.assertEqual(caught.exception.details["validated_head_index"], 0)
-        self.assertEqual(caught.exception.details["validated_head_doc_hash"], doc_hash.hex())
+def test_a_wrong_head_pin_reports_the_actual_root_without_writing(tmp_path: Path) -> None:
+    folder = tmp_path / "restored"
+    plan = recovery_plan(output_path=str(folder), expected_head_doc_hash="aa" * 32)
+    with pytest.raises(CommandError) as caught:
+        execute_recover_plan(plan)
+    assert caught.value.code == issue_codes.RECOVERY_HEAD_UNTRUSTED
+    assert caught.value.details["validated_head_index"] == 0
+    assert caught.value.details["validated_head_doc_hash"] == small_backup().original.fingerprint
+    assert not folder.exists()

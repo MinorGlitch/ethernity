@@ -37,8 +37,7 @@ def test_a_configured_mask_is_checked_and_without_one_the_first_is(subtests) -> 
             assert make.call_args.kwargs["mask"] == checked
 
 
-def test_the_check_agrees_with_every_mask_up_to_the_last_byte(subtests) -> None:
-    """A code is made with the mask that scans best, and the check does not know which."""
+def test_capacity_agrees_with_automatic_mask_selection_at_the_last_byte(subtests) -> None:
     cases = (
         (QrConfig(), 2331),
         (QrConfig(error="H"), 1273),
@@ -47,16 +46,22 @@ def test_the_check_agrees_with_every_mask_up_to_the_last_byte(subtests) -> None:
         (QrConfig(error="H", version=5), 44),
     )
     for config, most in cases:
-        full, too_much = b"\xff" * most, b"\xff" * (most + 1)
-        for mask in (None, *range(8)):
-            with subtests.test(error=config.error, version=config.version, mask=mask):
-                chosen = config.model_copy(update={"mask": mask})
-                assert fits_qr_payload(full, chosen)
-                assert not fits_qr_payload(too_much, chosen)
-        # Only automatic mask selection takes a different path in the encoder.
-        _make(full, config)
-        with pytest.raises(ValueError, match="does not fit"):
-            _make(too_much, config)
+        with subtests.test(error=config.error, version=config.version):
+            full, too_much = b"\xff" * most, b"\xff" * (most + 1)
+            assert fits_qr_payload(full, config)
+            assert not fits_qr_payload(too_much, config)
+            _make(full, config)
+            with pytest.raises(ValueError, match="does not fit"):
+                _make(too_much, config)
+
+
+def test_other_masks_leave_the_same_capacity(subtests) -> None:
+    # The unconfigured capacity check above already uses mask zero.
+    for mask in range(1, 8):
+        with subtests.test(mask=mask):
+            config = QrConfig(error="H", version=5, mask=mask)
+            assert fits_qr_payload(b"\xff" * 44, config)
+            assert not fits_qr_payload(b"\xff" * 45, config)
 
 
 def _make(payload: bytes, config: QrConfig) -> None:

@@ -127,6 +127,9 @@ def test_extension_sheets_unlock_the_root_and_replay_the_imported_chain(
     assert checked.decoded_import_session.root_document.doc_id == root_id
     assert (checked.doc_id, checked.doc_hash) == (root_id, root_hash)
     assert checked.auth_status == "verified"
+    assert checked.auth_payload is not None
+    assert checked.auth_payload.sign_pub == derive_public_key(documents.SEED)
+    assert checked.auth_payload.doc_hash == root_hash
     assert checked.shard_frames == tuple(sheets)
     assert checked.unlock.mode == "shards"
     assert checked.unlock.satisfied

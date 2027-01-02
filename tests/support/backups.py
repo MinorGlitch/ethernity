@@ -33,7 +33,6 @@ from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.crypto import age_runtime
 from ethernity.crypto.age_policy import AgeScryptProfile
 from ethernity.crypto.document_identity import (
-    doc_hash_from_ciphertext,
     doc_id_and_hash_from_ciphertext,
     doc_id_from_doc_hash,
 )
@@ -380,17 +379,12 @@ def frame(
 
 
 def auth_frame(
-    doc_hash: bytes | None = None,
+    doc_hash: bytes,
     *,
     signing_seed: bytes = SIGNING_SEED,
     doc_id: bytes | None = None,
 ) -> Frame:
-    """The signature of the document with this hash, by default of the one in ``frame()``.
-
-    ``doc_id`` puts it beside another document than the one it signs.
-    """
-    if doc_hash is None:
-        doc_hash = doc_hash_from_ciphertext(frame().data)
+    """Give a signature a different doc_id to test a misplaced signature."""
     auth = _auth(doc_hash, signing_seed)
     return frame(
         encode_auth_payload(auth.doc_hash, sign_pub=auth.sign_pub, signature=auth.signature),

@@ -15,21 +15,14 @@
 
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 
 from ethernity.core.models import DocumentPlan, ShardingConfig, SigningSeedMode
-from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
-from ethernity.crypto.sharding import (
-    KEY_TYPE_PASSPHRASE,
-    split_passphrase,
-    split_signing_seed,
-)
-from ethernity.crypto.signing import derive_public_key
-from ethernity.encoding.framing import Frame
-from ethernity.formats.manifest import BackupManifest, ManifestFile
+from ethernity.crypto.sharding import KEY_TYPE_PASSPHRASE
+from ethernity.extensions.errors import ExtensionRecoveryError
+from ethernity.formats.extension_mode import UpdateMode
 from ethernity.jobs.rebuild import service
 from ethernity.jobs.rebuild.policy import RebuildSheets
 from ethernity.jobs.rebuild.request import RebuildRequest
@@ -37,46 +30,22 @@ from ethernity.jobs.rebuild.service import (
     _infer_recovery_sheet_settings,
     rebuild,
 )
-from ethernity.jobs.shared import issue_codes
+from ethernity.jobs.shared import events, issue_codes
 from ethernity.jobs.shared.backup_facts import BackupResult, SheetQuorum
 from ethernity.jobs.shared.events import CommandError
 from ethernity.jobs.shared.issues import JobValidationError
 from ethernity.jobs.shared.recovery import keys
 from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
-from ethernity.jobs.shared.recovery.session import RecoverySession
+from ethernity.qr import scan as qr_scan
 from tests.support.backups import (
+    FILES,
     PASSPHRASE,
-    recovery_plan,
-    shard_frame,
+    UPDATES,
+    auth_frame,
     small_backup,
+    write_codes,
     write_scans,
 )
-
-_ROOT_ID, _ROOT_HASH = doc_id_and_hash_from_ciphertext(b"source")
-_UPDATE_HASH = b"\x55" * 16 + b"\x66" * 16
-_SIGNING_SEED = b"\x33" * 32
-_SIGN_PUB = derive_public_key(_SIGNING_SEED)
-_PASSPHRASE = "secret passphrase"
-
-
-def _passphrase_shard_frames(
-    passphrase: str = _PASSPHRASE,
-    *,
-    share_count: int = 3,
-    doc_id: bytes | None = None,
-    doc_hash: bytes = _ROOT_HASH,
-) -> tuple[Frame, ...]:
-    """All shards of a passphrase, where any two give it back."""
-
-    shards = split_passphrase(
-        passphrase,
-        threshold=2,
-        shares=share_count,
-        doc_hash=doc_hash,
-        sign_priv=_SIGNING_SEED,
-        sign_pub=_SIGN_PUB,
-    )
-    return tuple(shard_frame(shard, doc_id=doc_id) for shard in shards)
 
 
 @pytest.fixture
@@ -84,7 +53,7 @@ def folder(tmp_path) -> RebuildRequest:
     source = tmp_path / "source"
     source.mkdir()
     return RebuildRequest(
-        inputs=RecoveryInputs(passphrase=_PASSPHRASE),
+        inputs=RecoveryInputs(passphrase=PASSPHRASE),
         backup_folder=source,
         output_dir=tmp_path / "out",
         allow_stale_head=True,
@@ -92,28 +61,13 @@ def folder(tmp_path) -> RebuildRequest:
 
 
 @pytest.fixture
-def inspect_source(monkeypatch):
-    plan = recovery_plan(b"source", passphrase=_PASSPHRASE, signing_seed=_SIGNING_SEED)
-    inspect = mock.Mock(return_value=plan)
-    monkeypatch.setattr(service, "plan_recovery_request", inspect)
-    return inspect
-
-
-@pytest.fixture
-def replay(monkeypatch):
-    entry = ManifestFile(path="a.txt", size=4, sha256=b"\x11" * 32, mtime=1)
-    chain = SimpleNamespace(
-        manifest=BackupManifest(created_at=1, signing_seed=None, files=(entry,)),
-        extracted=((entry, b"data"),),
-        selected_extension_doc_hash=None,
+def publish(monkeypatch, tmp_path, remember_decryption):
+    # Decode our own PNG files in process to avoid starting a worker per code.
+    monkeypatch.setattr(
+        qr_scan,
+        "_scan_one_path_disposable",
+        lambda path, **_: qr_scan._scan_one_path_worker(str(path)),
     )
-    recover = mock.Mock(return_value=chain)
-    monkeypatch.setattr(RecoverySession, "recover_chain", recover)
-    return recover
-
-
-@pytest.fixture
-def publish(monkeypatch, tmp_path):
     result = BackupResult(
         doc_id=b"\xaa" * 8,
         doc_hash=b"\xaa" * 32,
@@ -122,7 +76,7 @@ def publish(monkeypatch, tmp_path):
         shard_paths=(),
         signing_key_shard_paths=(),
     )
-    write = mock.Mock(return_value=result)
+    write = mock.create_autospec(service.run_backup, return_value=result)
     monkeypatch.setattr(service, "run_backup", write)
     return write
 
@@ -132,49 +86,28 @@ def test_empty_source_reports_scan_failure(folder) -> None:
         rebuild(folder)
 
 
-def test_scans_need_no_source_directory(tmp_path, inspect_source, replay, publish) -> None:
-    scans = [Path("root.pdf"), Path("extension-01.pdf")]
-    request = RebuildRequest(
-        inputs=RecoveryInputs(source_paths=scans, passphrase=_PASSPHRASE),
-        allow_printed_passphrase=True,
-        output_dir=tmp_path / "out",
-        allow_stale_head=True,
-    )
-    replay.return_value.selected_extension_doc_hash = _UPDATE_HASH.hex()
-    result = rebuild(request)
-    assert result.backup is publish.return_value
-    assert inspect_source.call_args.args[0].source_paths == scans
-    assert publish.call_args.kwargs["plan"] == DocumentPlan(sealed=True)
-
-
 def test_signing_shards_are_identified_by_payload() -> None:
-    shards = split_signing_seed(
-        b"\x55" * 32,
-        threshold=2,
-        shares=4,
-        doc_hash=_ROOT_HASH,
-        sign_priv=_SIGNING_SEED,
-        sign_pub=_SIGN_PUB,
-    )
+    backup = small_backup()
+    root = backup.original
     policy = _infer_recovery_sheet_settings(
-        source_key_frames=tuple(shard_frame(shard, doc_id=_ROOT_ID) for shard in shards[:2]),
-        root_doc_id=_ROOT_ID,
-        root_doc_hash=_ROOT_HASH,
-        sign_pub=_SIGN_PUB,
+        source_key_frames=backup.signing_sheets(total=4)[:2],
+        root_doc_id=root.signature.doc_id,
+        root_doc_hash=root.doc_hash,
+        sign_pub=root.signer,
     )
     assert policy == RebuildSheets(None, SheetQuorum(2, 4))
 
 
 def test_shards_are_selected_by_binding_regardless_of_location() -> None:
-    original = _passphrase_shard_frames("secret")[:2]
-    other = _passphrase_shard_frames(
-        "other", share_count=5, doc_id=b"\x99" * 8, doc_hash=b"\x99" * 32
-    )[:2]
+    backup = small_backup()
+    root = backup.original
+    original = backup.sheets()[:2]
+    other = small_backup(sealed=True).sheets(total=5)[:2]
     policy = _infer_recovery_sheet_settings(
         source_key_frames=(*other, *original),
-        root_doc_id=_ROOT_ID,
-        root_doc_hash=_ROOT_HASH,
-        sign_pub=_SIGN_PUB,
+        root_doc_id=root.signature.doc_id,
+        root_doc_hash=root.doc_hash,
+        sign_pub=root.signer,
     )
     assert policy == RebuildSheets(SheetQuorum(2, 3))
 
@@ -182,50 +115,51 @@ def test_shards_are_selected_by_binding_regardless_of_location() -> None:
 @pytest.mark.parametrize("stage", ["root_shard_policy", "source_shard_policy"])
 def test_shards_require_a_trusted_signing_key(stage) -> None:
     is_root = stage == "root_shard_policy"
-    frames = _passphrase_shard_frames(doc_hash=_ROOT_HASH if is_root else _UPDATE_HASH)[:2]
+    backup = small_backup(updates=1)
+    root = backup.original
+    frames = backup.sheets(of=0 if is_root else 1)[:2]
     with pytest.raises(CommandError) as failure:
         _infer_recovery_sheet_settings(
-            root_doc_id=_ROOT_ID,
-            root_doc_hash=_ROOT_HASH,
+            root_doc_id=root.signature.doc_id,
+            root_doc_hash=root.doc_hash,
             sign_pub=None,
             passphrase_shard_frames=frames if is_root else (),
             source_key_frames=() if is_root else frames,
-            selected_extension_doc_hash=None if is_root else _UPDATE_HASH.hex(),
+            selected_extension_doc_hash=None if is_root else backup.updates[0].fingerprint,
         )
     assert failure.value.code == issue_codes.REBUILD_INVALID_POLICY
     assert failure.value.details == {"stage": stage}
 
 
-def _unlock_with(folder, inspect_source, frames) -> None:
-    folder.inputs = RecoveryInputs(recovery_documents=[Path("a.pdf"), Path("b.pdf")])
-    plan = inspect_source.return_value
-    inspect_source.return_value = replace(plan, source=replace(plan.source, shard_frames=frames))
-
-
 @pytest.mark.parametrize("source", ["root", "update", "both"])
 def test_selected_head_inherits_unlock_shards_without_print_consent(
-    folder, inspect_source, replay, publish, source
+    folder, publish, source, tmp_path
 ) -> None:
     if source == "root":
-        frames = _passphrase_shard_frames()[:2]
+        backup = small_backup(sealed=True)
+        frames = backup.sheets()[:2]
     else:
-        replay.return_value.selected_extension_doc_hash = _UPDATE_HASH.hex()
-        frames = _passphrase_shard_frames(doc_hash=_UPDATE_HASH)[:2]
+        backup = small_backup(updates=1)
+        frames = backup.sheets(of=1)[:2]
         if source == "both":
-            frames = _passphrase_shard_frames(share_count=5)[:2] + frames
-    _unlock_with(folder, inspect_source, frames)
+            frames += backup.sheets(total=5)[:2]
+    write_scans(folder.backup_folder, pages=backup.signed)
+    folder.inputs = RecoveryInputs(
+        recovery_payload_files=[write_codes(tmp_path / "sheets.txt", frames)]
+    )
 
     result = rebuild(folder)
+
     assert result.backup is publish.return_value
     plan = publish.call_args.kwargs["plan"]
     assert plan.sharding == ShardingConfig(2, 3)
-    assert plan.sealed
+    assert plan.sealed == (source == "root")
 
 
-def test_wrong_update_shard_id_prevents_publication(folder, inspect_source, replay, publish):
-    replay.return_value.selected_extension_doc_hash = _UPDATE_HASH.hex()
-    frames = _passphrase_shard_frames(doc_id=b"\x99" * 8, doc_hash=_UPDATE_HASH)[:2]
-    _unlock_with(folder, inspect_source, frames)
+def test_wrong_update_shard_id_prevents_publication(folder, publish):
+    backup = small_backup(updates=1)
+    wrong = replace(backup.sheets(of=1)[0], doc_id=b"x" * 8)
+    write_scans(folder.backup_folder, pages=backup.signed, shards=[wrong])
 
     with pytest.raises(CommandError) as failure:
         rebuild(folder)
@@ -234,142 +168,124 @@ def test_wrong_update_shard_id_prevents_publication(folder, inspect_source, repl
     publish.assert_not_called()
 
 
-def test_untrusted_head_stops_publication(folder, inspect_source, replay, publish):
-    details = {
-        "stage": "replay",
-        "failure_stage": "discovery",
-        "failure_message": "missing required MAIN documents",
-        "failure_head_index": 2,
-        "failure_head_doc_hash": None,
-        "latest_head_index": 2,
-        "latest_head_doc_hash": None,
-        "validated_head_index": 0,
-        "explicit_selection": False,
-    }
-    replay.side_effect = CommandError(
-        code=issue_codes.RECOVERY_HEAD_UNTRUSTED,
-        message="latest supplied recovery head could not be trusted",
-        details=details.copy(),
-    )
+def test_untrusted_head_stops_publication(folder, publish):
+    backup = small_backup(updates=2, mode=UpdateMode.INCREMENTAL)
+    last = backup.updates[-1]
+    write_scans(folder.backup_folder, original=backup.original.signed, latest=last.signed)
+
     with pytest.raises(CommandError) as failure:
         rebuild(folder)
     error = failure.value
     assert error.code == issue_codes.RECOVERY_HEAD_UNTRUSTED
     assert str(error) == (
         "latest supplied rebuild head could not be trusted; no rebuilt backup was created: "
-        "missing required MAIN documents"
+        "extension index sequence is invalid: expected 1, got 2"
     )
-    assert error.details == details | {"backup_created": False}
+    assert error.details["backup_created"] is False
+    assert error.details["failure_head_doc_hash"] == last.fingerprint
+    assert error.details["validated_head_doc_hash"] == backup.original.fingerprint
     publish.assert_not_called()
 
 
-def test_other_recovery_errors_are_preserved(folder, inspect_source, replay, publish):
-    mismatch = CommandError(
-        code=issue_codes.ROOT_SIGNING_KEY_MISMATCH,
-        message="embedded signing seed does not match the verified root AUTH signing key",
-        details={"stage": "replay"},
-    )
-    replay.side_effect = mismatch
-    with pytest.raises(CommandError) as failure:
+def test_other_recovery_errors_are_preserved(folder, publish):
+    root = small_backup().original
+    signature = auth_frame(root.doc_hash, signing_seed=b"x" * 32)
+    write_scans(folder.backup_folder, pages=(*root.pages, signature))
+
+    with pytest.raises(ExtensionRecoveryError) as failure:
         rebuild(folder)
-    assert failure.value is mismatch
+    assert failure.value.code == issue_codes.ROOT_SIGNING_KEY_MISMATCH
+    assert failure.value.details["stage"] == "auth"
     publish.assert_not_called()
 
 
-def test_reuses_root_signing_seed_and_inherited_policy(
-    folder, inspect_source, replay, publish, monkeypatch
-):
-    folder.inputs = RecoveryInputs(
-        passphrase=_PASSPHRASE,
-        recovery_payload_files=[Path("shard-a.payloads")],
-        recovery_documents=[Path("shard-a.pdf")],
-        auth_text_file="auth.txt",
+def test_reuses_root_signing_seed_and_inherited_policy(tmp_path, publish):
+    backup = small_backup(updates=1)
+    source = write_scans(
+        tmp_path / "scans",
+        pages=backup.signed,
+        red=backup.sheets()[:2],
+        blue=backup.signing_sheets(total=3)[:2],
     )
-    folder.allow_stale_head = False
-    folder.expected_head_doc_hash = "ab" * 32
-    chain = replay.return_value
-    chain.manifest = replace(
-        chain.manifest,
-        signing_seed=_SIGNING_SEED,
-        input_origin="directory",
-        input_roots=("reconstructed-state",),
+    request = RebuildRequest(
+        inputs=RecoveryInputs(source_paths=sorted(source.iterdir()), passphrase=PASSPHRASE),
+        expected_head_doc_hash=backup.updates[0].fingerprint,
+        output_dir=tmp_path / "out",
     )
-    policy = RebuildSheets(SheetQuorum(2, 3), SheetQuorum(2, 3))
-    monkeypatch.setattr(service, "_infer_recovery_sheet_settings", lambda **kwargs: policy)
 
-    result = rebuild(folder)
+    result = rebuild(request)
     assert result.signing_key_preserved
-
-    inputs = inspect_source.call_args.args[0]
-    assert inputs == folder.inputs.model_copy(update={"source_paths": [folder.backup_folder]})
-    assert inspect_source.call_args.kwargs["expected_head_doc_hash"] == "ab" * 32
-    assert not inspect_source.call_args.kwargs.get("allow_unsigned", False)
+    publish.assert_called_once()
     options = publish.call_args.kwargs
     plan = options["plan"]
     assert plan.sharding == plan.signing_seed_sharding == ShardingConfig(2, 3)
     assert plan.signing_seed_mode == SigningSeedMode.SHARDED
     assert not plan.sealed
-    assert options["output_dir"] == folder.output_dir
-    assert options["signing_seed_override"] == _SIGNING_SEED
+    assert options["output_dir"] == request.output_dir
+    assert options["passphrase"] == PASSPHRASE
+    assert options["signing_seed_override"] == backup.seed
+    assert {f.relative_path: f.data for f in options["input_files"]} == FILES | UPDATES[0]
     assert options["input_origin"] == "directory"
     assert options["input_roots"] == ("reconstructed-state",)
     assert options["render_origin"].kind == "rebuilt_backup"
     assert options["publication_durability"] == "required"
 
 
-@pytest.mark.parametrize("seed", [_SIGNING_SEED, None], ids=["embedded", "sealed"])
-def test_missing_root_auth_uses_manifest_seed_if_available(
-    folder, inspect_source, replay, publish, monkeypatch, seed
-):
-    inspect_source.return_value = replace(inspect_source.return_value, auth_payload=None)
-    chain = replay.return_value
-    chain.manifest = replace(chain.manifest, signing_seed=seed)
-    infer = mock.Mock(wraps=_infer_recovery_sheet_settings)
-    monkeypatch.setattr(service, "_infer_recovery_sheet_settings", infer)
+def test_rebuild_refuses_passphrase_and_explicit_shards_together(folder, publish, tmp_path):
+    backup = small_backup()
+    write_scans(folder.backup_folder, pages=backup.signed)
+    folder.inputs.recovery_payload_files = [write_codes(tmp_path / "sheets.txt", backup.sheets())]
+
+    with pytest.raises(ValueError, match="either shard inputs or passphrase"):
+        rebuild(folder)
+    publish.assert_not_called()
+    assert not folder.output_dir.exists()
+
+
+@pytest.mark.parametrize("sealed", [False, True])
+def test_rebuild_requires_root_auth(folder, publish, sealed):
+    write_scans(folder.backup_folder, pages=small_backup(sealed=sealed).original.pages)
     folder.allow_printed_passphrase = True
 
-    result = rebuild(folder)
-    assert result.signing_key_preserved == (seed is not None)
-    assert infer.call_args.kwargs["sign_pub"] == (_SIGN_PUB if seed else None)
-    assert publish.call_args.kwargs["signing_seed_override"] == seed
-    if not seed:
-        assert publish.call_args.kwargs["plan"] == DocumentPlan(sealed=True)
+    with pytest.raises(keys.AuthValidationError) as failure:
+        rebuild(folder)
+    assert failure.value.code == issue_codes.AUTH_PAYLOAD_MISSING
+    publish.assert_not_called()
+    assert not folder.output_dir.exists()
 
 
-def test_signing_shards_require_passphrase_shards(
-    folder, inspect_source, replay, publish, monkeypatch
-):
-    chain = replay.return_value
-    chain.manifest = replace(chain.manifest, signing_seed=_SIGNING_SEED)
-    invalid = RebuildSheets(None, SheetQuorum(2, 3))
-    monkeypatch.setattr(service, "_infer_recovery_sheet_settings", lambda **kwargs: invalid)
+def test_signing_shards_require_passphrase_shards(folder, publish):
+    backup = small_backup()
+    write_scans(folder.backup_folder, pages=backup.signed, shards=backup.signing_sheets())
     with pytest.raises(ValueError, match="signing-key shards require passphrase shards"):
         rebuild(folder)
     publish.assert_not_called()
 
 
-def test_print_consent_is_required_before_publication(folder, inspect_source, replay, publish):
+def test_print_consent_is_required_before_publication(folder, publish):
+    write_scans(folder.backup_folder, pages=small_backup().signed)
     with pytest.raises(ValueError, match="requires consent"):
         rebuild(folder)
     publish.assert_not_called()
 
 
-def test_checked_destination_and_consent_survive_edits_during_recovery(
-    folder, inspect_source, replay, publish
-):
+def test_checked_destination_and_consent_survive_edits_during_recovery(folder, publish):
+    write_scans(folder.backup_folder, pages=small_backup(sealed=True).signed)
     destination = folder.output_dir
 
-    def recover(*_args, **kwargs):
-        assert kwargs["session"] is folder.recovery_session
-        folder.output_dir = folder.backup_folder / "changed"
-        folder.allow_printed_passphrase = True
-        return inspect_source.return_value
+    def edit(event: events.Event) -> None:
+        if event is events.Phase.SOURCE:
+            folder.output_dir = folder.backup_folder / "changed"
+            folder.allow_printed_passphrase = True
 
-    inspect_source.side_effect = recover
     confirm = mock.Mock(return_value=True)
-    rebuild(folder, confirm_printed_passphrase=confirm)
+    with events.event_session(edit):
+        rebuild(folder, confirm_printed_passphrase=confirm)
+    assert folder.allow_printed_passphrase
     confirm.assert_called_once_with()
     assert publish.call_args.kwargs["output_dir"] == destination
+    assert publish.call_args.kwargs["plan"] == DocumentPlan(sealed=True)
+    assert publish.call_args.kwargs["signing_seed_override"] is None
 
 
 def test_rebuild_reports_the_missing_source_folder(tmp_path: Path) -> None:
@@ -519,12 +435,14 @@ def test_rebuild_checks_incomplete_original_shards_even_when_superseded(
 
 
 def test_rebuild_infers_the_same_policy_from_repeated_or_prevalidated_sheets() -> None:
-    frames = _passphrase_shard_frames()
+    backup = small_backup()
+    root = backup.original
+    frames = backup.sheets()
     validated = keys.validate_decoded_shards(
         [keys.DecodedShard.decode(frame) for frame in frames],
-        expected_doc_id=_ROOT_ID,
-        expected_doc_hash=_ROOT_HASH,
-        expected_sign_pub=_SIGN_PUB,
+        expected_doc_id=root.signature.doc_id,
+        expected_doc_hash=root.doc_hash,
+        expected_sign_pub=root.signer,
         key_type=KEY_TYPE_PASSPHRASE,
         secret_label="passphrase",
     )
@@ -532,9 +450,9 @@ def test_rebuild_infers_the_same_policy_from_repeated_or_prevalidated_sheets() -
         policy = _infer_recovery_sheet_settings(
             source_key_frames=frames,
             passphrase_shard_frames=frames,
-            root_doc_id=_ROOT_ID,
-            root_doc_hash=_ROOT_HASH,
-            sign_pub=_SIGN_PUB,
+            root_doc_id=root.signature.doc_id,
+            root_doc_hash=root.doc_hash,
+            sign_pub=root.signer,
             validated_shards=quorum,
         )
         assert policy == RebuildSheets(SheetQuorum(2, 3))

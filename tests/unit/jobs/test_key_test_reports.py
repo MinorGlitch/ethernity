@@ -17,6 +17,7 @@ from ethernity.crypto import sharding, signing
 from ethernity.crypto.document_identity import doc_id_and_hash_from_ciphertext
 from ethernity.crypto.sharding import ShardPayload
 from ethernity.encoding.framing import Frame, encode_frame
+from ethernity.encoding.qr_payloads import encode_qr_payload
 from ethernity.jobs.backup.request import BackupRequest
 from ethernity.jobs.backup.service import create_backup
 from ethernity.jobs.shared import backup as execution, events
@@ -46,15 +47,6 @@ class Heard:
 @pytest.fixture
 def heard() -> Heard:
     return Heard()
-
-
-@pytest.fixture(autouse=True)
-def read_sheets_from_plain_files(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A sheet is a file with the bytes of its code, so that no PDF has to be drawn and read."""
-
-    monkeypatch.setattr(
-        execution, "scan_qr_payloads", lambda paths: [Path(path).read_bytes() for path in paths]
-    )
 
 
 def lock(data: bytes, passphrase: str) -> bytes:
@@ -126,12 +118,20 @@ class Staged:
                 auth_frame=self.auth_frame,
                 shard_paths=list(self.shard_paths),
                 signing_key_shard_paths=list(self.signing_key_shard_paths),
-                qr_payload_codec="raw",
+                qr_payload_codec="base64",
             )
 
 
 @pytest.fixture
-def staged(tmp_path: Path) -> Staged:
+def staged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Staged:
+    """Scan the frame files as Base64 QR codes. The backup job below uses raw codes."""
+    monkeypatch.setattr(
+        execution,
+        "scan_qr_payloads",
+        lambda paths: [
+            encode_qr_payload(Path(path).read_bytes(), codec="base64") for path in paths
+        ],
+    )
     ciphertext = lock(DOCUMENT, PASSPHRASE)
     doc_id, doc_hash = doc_id_and_hash_from_ciphertext(ciphertext)
     auth_frame = execution._create_auth_frame(doc_id, doc_hash, SEED, SIGN_PUB)
@@ -197,15 +197,21 @@ def _damaged(_staged: Staged, sheet: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "spoil", (_of_another_signer, _of_another_backup, _with_another_name, _damaged)
+    "spoil,reason",
+    [
+        (_of_another_signer, "does not bind to the new root ciphertext"),
+        (_of_another_backup, "does not bind to the new root ciphertext"),
+        (_with_another_name, "does not match the new root identity"),
+        (_damaged, "frame length mismatch"),
+    ],
 )
 def test_a_sheet_that_is_refused_is_not_told(
-    staged: Staged, heard: Heard, spoil: Callable[[Staged, Path], None]
+    staged: Staged, heard: Heard, spoil: Callable[[Staged, Path], None], reason: str
 ) -> None:
     with_sheets = staged.with_sheets(staged.split(needed=2, sheets=3))
     spoil(staged, Path(with_sheets.shard_paths[1]))
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=reason):
         with_sheets.test(heard)
 
     assert heard.reports == [SheetRead(1, 2, number=1)]
@@ -349,6 +355,9 @@ def backup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> BackupRequest:
         return write_sheets(Path(output_dir), shard_payloads, doc_id), []
 
     monkeypatch.setattr(execution, "_render_all_documents", render)
+    monkeypatch.setattr(
+        execution, "scan_qr_payloads", lambda paths: [Path(path).read_bytes() for path in paths]
+    )
     note = tmp_path / "note.txt"
     note.write_text("hello", encoding="utf-8")
     return BackupRequest(
