@@ -3,6 +3,9 @@
 ## Set up the project
 
 Use Python 3.11 or newer and the uv version required by [pyproject.toml](pyproject.toml).
+The checkout defaults to Python 3.14 so local branch coverage can use `sys.monitoring`,
+as it does on Linux CI. To check the minimum supported version in a separate environment,
+use `uv run --isolated --python 3.11 --locked --extra dev python -m tooling.check_tests`.
 The browser kit uses npm and Node.js 24.19+ on the 24.x line, or Node.js 26.5 or newer.
 Earlier Node versions accept extra gzip members that browsers reject. CI uses Node.js 24.
 `npm ci` installs the pinned Zopfli build dependency; no separate compressor is required.
@@ -204,19 +207,21 @@ for home-directory overrides; unittest-based tests use `tests.support.commands.h
 Layout suites can opt into `reuse_qr_images` to reuse identical payload/configuration images.
 `rendered_sample` supplies a private copy of a shared sample PDF for output-validation tests.
 Keep the image cache out of codec tests. Tests that alter the renderer must render a fresh PDF
-instead of using `rendered_sample`. Decoding, appearance, and content assertions still run on
-every output. PDF appearance validation stays in a fresh, resource-limited process; its imports
-must not load the renderer or configuration editor.
+instead of using `rendered_sample`. Check geometry on the layout plan and use `printed_pages`
+for painted text and placement. Keep whole-page decoding and pixel checks for supported
+documents, capacity limits and physical output failures. PDF appearance validation stays
+in a fresh, resource-limited process. Its imports must not load the renderer or configuration editor.
 
-Golden and visual suites can run in two worker processes:
+Run the golden and visual suites in parallel workers with these commands.
 
 ```sh
 uv run --locked --extra dev python -m tooling.check_tests e2e
 uv run --locked --extra dev python -m tooling.check_tests visual
 ```
 
-Keep `--dist loadfile` for E2E tests so each frozen-profile class retains its shared setup and
-scan cache. Both commands run every test with the same assertions and baselines as a serial run.
+Rendering and E2E use `--dist loadgroup` to share sample PDFs by design and replacement
+sheets by issued set. Use the public jobs for format matrices and real subprocesses for
+command behavior and representative complete journeys.
 The worker count is bounded because recovery uses substantial memory. Use `-n 0` for a serial run.
 
 Repository hooks are available with `uv run pre-commit run --all-files`. Commit hooks include

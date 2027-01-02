@@ -136,6 +136,34 @@ def test_incomplete_coverage_cannot_pass_using_previous_combined_data(commands, 
     assert "missing .coverage.ui" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("problem", ["corrupt", "lines", "empty", "no-arcs"])
+def test_each_suite_must_supply_readable_branch_data(commands, tmp_path, capsys, problem):
+    for suite in ("core", "rendering"):
+        assert check_tests.run_suite(suite, tmp_path, coverage=True) == 0
+    ui = tmp_path / ".coverage.ui"
+    if problem == "corrupt":
+        ui.write_bytes(b"broken")
+    elif problem == "empty":
+        ui.touch()
+    else:
+        data = CoverageData(basename=str(ui))
+        if problem == "lines":
+            data.add_lines({"example.py": [1]})
+        else:
+            data.add_arcs({})
+            data.touch_file("example.py")
+        data.write()
+    assert check_tests.check_coverage(tmp_path) == 1
+    assert ".coverage.ui" in capsys.readouterr().err
+
+
+def test_old_data_cannot_supply_a_missing_result(commands, tmp_path, monkeypatch):
+    assert check_tests.run_suite("ui", tmp_path, coverage=True) == 0
+    monkeypatch.setattr(check_tests, "run_module", lambda *args, **kwargs: 0)
+    assert check_tests.run_suite("ui", tmp_path, coverage=True) == 1
+    assert not (tmp_path / ".coverage.ui").exists()
+
+
 def test_full_check_stops_if_prerequisites_are_missing(commands, monkeypatch, tmp_path):
     monkeypatch.setattr(check_tests, "check_setup", lambda: False)
     assert check_tests.main(["--results-dir", str(tmp_path)]) == 1

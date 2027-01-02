@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from coverage import Coverage
+from coverage import Coverage, CoverageData, CoverageException
 
 from tooling.release_resources import REQUIRED_KIT_ENTRIES
 
@@ -41,9 +41,16 @@ SUITES = {
         "portability",
     ),
 }
-# Idle workers can take pending cases from long CLI and PDF modules. Keep UI files
-# together to reuse their setups. Snapshot cases share one runner and can run independently.
-DISTRIBUTION = {"core": "worksteal", "rendering": "worksteal", "visual": "load"}
+# UI tests mount a fresh app per case. Let idle workers take cases from busy files.
+# Keep shared PDF samples and E2E pairs using the same issued sheets on one worker.
+DISTRIBUTION = {
+    "core": "worksteal",
+    "rendering": "loadgroup",
+    "ui": "worksteal",
+    "visual": "load",
+    "e2e": "loadgroup",
+}
+WORKER_LIMITS = {"core": 6, "rendering": 6, "ui": 6, "visual": 6, "e2e": 5, "portability": 2}
 COVERAGE_SUITES = ("core", "rendering", "ui")
 COVERAGE_GATES = {
     "src/ethernity/*": 85,
@@ -85,7 +92,7 @@ def run_module(module: str, *args: str, env: dict[str, str] | None = None) -> in
 
 
 def run_suite(suite: str, results: Path, *, coverage: bool = False) -> int:
-    workers = 2 if suite in ("e2e", "visual", "portability") else 4
+    workers = WORKER_LIMITS.get(suite, 4)
     args = [
         *SUITES[suite],
         "-n",
@@ -98,12 +105,22 @@ def run_suite(suite: str, results: Path, *, coverage: bool = False) -> int:
     env = os.environ.copy()
     env.pop("COVERAGE_FILE", None)
     env.pop("PYTEST_ADDOPTS", None)
-    if suite == "e2e":
-        env.setdefault("ETHERNITY_TEST_CLI_TIMEOUT_SECONDS", "300")
-    if coverage:
-        env["COVERAGE_FILE"] = str(results / f".coverage.{suite}")
+    if not coverage:
+        return run_module("pytest", *args, env=env)
+    target = results / f".coverage.{suite}"
+    target.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(dir=results) as folder:
+        fresh = Path(folder) / target.name
+        env["COVERAGE_FILE"] = str(fresh)
         args.extend(("--cov=ethernity", "--cov=tooling.document_inspector_app", "--cov-report="))
-    return run_module("pytest", *args, env=env)
+        status = run_module("pytest", *args, env=env)
+        if status:
+            return status
+        if not fresh.is_file():
+            print(f"Coverage incomplete: missing {target.name}.", file=sys.stderr)
+            return 1
+        fresh.replace(target)
+        return 0
 
 
 def check_coverage(results: Path) -> int:
@@ -112,10 +129,22 @@ def check_coverage(results: Path) -> int:
     if missing:
         print(f"Coverage incomplete: missing {', '.join(missing)}.", file=sys.stderr)
         return 1
-    # Keep the aggregate separate so reporting never sweeps in sibling data files.
+    # combine(strict=True) tolerates a broken input if another one is usable.
     with tempfile.TemporaryDirectory(dir=results) as folder:
         combined = Coverage(data_file=str(Path(folder) / ".coverage"))
-        combined.combine([str(path) for path in files], strict=True, keep=True)
+        for path in files:
+            data = CoverageData(basename=str(path))
+            try:
+                data.read()
+                if not data.has_arcs() or not any(data.arcs(f) for f in data.measured_files()):
+                    print(f"Coverage incomplete: no branch data in {path.name}", file=sys.stderr)
+                    return 1
+                combined.get_data().update(data)
+            except CoverageException as exc:
+                print(f"Coverage incomplete: {path.name}: {exc}", file=sys.stderr)
+                return 1
+            finally:
+                data.close()
         return check_gates(combined, results)
 
 
