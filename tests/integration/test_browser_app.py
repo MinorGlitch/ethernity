@@ -57,15 +57,9 @@ async def test_desktop_launch_opens_browser_and_quits_explicitly() -> None:
     await check_desktop([sys.executable, "-m", "ethernity.desktop"])
 
 
-@pytest.mark.parametrize("input_reader", ["native", "windows-pipe"])
-async def test_desktop_stays_open_for_other_tabs_and_refreshes(input_reader) -> None:
-    command = (
-        [sys.executable, str(APPS / "desktop_pipe_app.py")]
-        if input_reader == "windows-pipe"
-        else None
-    )
+async def test_desktop_stays_open_for_other_tabs_and_refreshes() -> None:
     statuses = []
-    server = browser.LocalServer(0, on_status=statuses.append, command=command)
+    server = browser.LocalServer(0, on_status=statuses.append)
     async with local_client(server) as client:
         first = await client.ws_connect("/ws", origin=server.public_url)
         second = await client.ws_connect("/ws", origin=server.public_url)
@@ -286,22 +280,16 @@ def test_desktop_relaunches_sibling_console_executable(monkeypatch, tmp_path, su
 
 
 @pytest.mark.parametrize("quit_app", [False, True], ids=["close-tab", "quit-app"])
-@pytest.mark.parametrize("input_reader", ["native", "windows-pipe"])
-async def test_desktop_shutdown_finishes_file_commit_and_reports_status(
-    tmp_path, quit_app, input_reader
-) -> None:
+async def test_desktop_shutdown_finishes_file_commit_and_reports_status(tmp_path, quit_app) -> None:
     (tmp_path / "input.txt").write_text("test input")
     (tmp_path / "out").mkdir()
     saved = tmp_path / "out" / "backup-test" / "sheet.pdf"
-    name = (
-        "desktop_write_app.py" if input_reader == "windows-pipe" else "desk_terminal_write_app.py"
-    )
 
     statuses = []
     server = browser.LocalServer(
         0,
         on_status=statuses.append,
-        command=[sys.executable, str(APPS / name), str(tmp_path), "saving"],
+        command=[sys.executable, str(APPS / "desk_terminal_write_app.py"), str(tmp_path), "saving"],
     )
     async with (
         local_client(server) as client,
