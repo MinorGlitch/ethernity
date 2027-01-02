@@ -6,6 +6,7 @@ from unittest import mock
 
 import pytest
 from pydantic import ValidationError
+from rich.console import Console
 
 from ethernity.app.desk.execution.review import ReviewedTask
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
@@ -22,6 +23,7 @@ from ethernity.jobs.shared import events, issue_codes
 from ethernity.jobs.shared.issues import JobValidationError
 from ethernity.jobs.shared.recovery.frame_inputs import recovery_frames_from_scan
 from ethernity.jobs.shared.recovery.inputs import load_shard_frames
+from ethernity.run import output
 from tests.support.backups import PASSPHRASE, small_backup, write_codes
 from tests.support.commands import run_command
 
@@ -29,6 +31,10 @@ from tests.support.commands import run_command
 @pytest.fixture
 def command(addition, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
+    # Rich can already have captured the runner's width before Click sets its environment.
+    monkeypatch.setattr(
+        output, "console", Console(width=180, force_terminal=False, legacy_windows=False)
+    )
     return [
         "add-files",
         "--payloads-file",
@@ -280,10 +286,7 @@ def test_automatic_destination_is_shared_by_review_and_plan_until_the_source_cha
 
 
 def test_preview_shows_the_automatic_update_folder_without_creating_it(command, tmp_path) -> None:
-    preview = run_command(
-        [*command, "--preview"],
-        env={"COLUMNS": "180"},
-    )
+    preview = run_command([*command, "--preview"])
     assert not list(tmp_path.glob("backup-*-update-*"))
     backup = small_backup(updates=2, mode=UpdateMode.INCREMENTAL)
     assert "Save update to" in preview.output
@@ -346,7 +349,6 @@ def test_add_files_reports_a_saved_update_after_shard_creation_failed(
 
     result = run_command(
         [*command, "--output-dir", "update", "--new-recovery-sheets", "--yes"],
-        env={"COLUMNS": "180"},
     )
 
     (saved,) = (tmp_path / "update").glob("qr_document-03-*.pdf")
