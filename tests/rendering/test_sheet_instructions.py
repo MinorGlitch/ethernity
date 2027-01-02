@@ -69,8 +69,13 @@ def _check_update(inputs, texts):
     """The first page explains what to keep. Every page identifies both documents."""
     pages = [text.lower() for text in texts]
     origin = inputs.origin
+    assert len(pages) > 1
     assert UPDATES_TO_KEEP[origin.update_mode] in pages[0]
     for number, text in enumerate(pages, 1):
+        if origin.update_mode == UpdateMode.CUMULATIVE:
+            assert "every earlier update" not in text and "every update through" not in text
+        else:
+            assert "no earlier update" not in text
         assert f"update {origin.extension_index:02d}" in text, number
         assert f"original backup id: {origin.root_doc_id}" in text, number
         assert "update id" in text, number
@@ -103,8 +108,8 @@ def test_main_titles_and_update_notes_fit_on_every_page(tmp_path, design, size, 
     inputs = replace(inputs, origin=origin)
     layout, texts = printed_pages(inputs)
     pages = layout.pages
-    assert len(pages) > 1
     if origin.kind == "rebuilt_backup":
+        assert len(pages) > 1
         for number, text in enumerate(texts, 1):
             assert "rebuilt backup" in text.lower(), number
     else:
@@ -124,15 +129,50 @@ def test_main_titles_and_update_notes_fit_on_every_page(tmp_path, design, size, 
             _check_steps(pages[0], design, size)
 
 
+def _check_recovery_fields(layout, expected):
+    """Only marked values count. The instructions can repeat the quorum in prose."""
+    first = set()
+    for page in layout.pages:
+        for part in page.components:
+            mark = part.text_metadata
+            if mark is None:
+                continue
+            assert mark.role != "recovery_passphrase"
+            text = " ".join(line.text for line in part.text_lines).removeprefix(mark.value_prefix)
+            if mark.role == "recovery_signing_public_key":
+                text = text.replace(" ", "")
+            if not text:
+                continue
+            assert text == expected[mark.role]
+            if page.page_number == 1:
+                first.add(mark.role)
+    assert first == expected.keys()
+
+
+@pytest.mark.parametrize("design,size", [("archive", A4), ("forge", A5)], ids=("full", "compact"))
+@pytest.mark.parametrize("quorum", (None, 255))
+def test_recovery_without_a_key_can_omit_all_fields(tmp_path, design, size, quorum):
+    inputs = document(tmp_path, design, "recovery", paper=size)
+    meta = build_recovery_meta(
+        passphrase=None, quorum_threshold=quorum, quorum_shares=quorum, signing_pub=None
+    )
+    layout, _ = printed_pages(replace(inputs, recovery_meta=meta))
+    _check_recovery_fields(layout, {} if quorum is None else {"recovery_quorum": "255 of 255"})
+
+
 @pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
 def test_rebuilt_recovery_title_fits_with_quorum_and_key(tmp_path, design, size):
-    inputs = document(tmp_path, design, "recovery", paper=size, phrase=None)
-    inputs = replace(inputs, origin=DocumentOrigin("rebuilt_backup"))
-    _, texts = printed_pages(inputs)
+    inputs = document(tmp_path, design, "recovery", paper=size)
+    meta = build_recovery_meta(
+        passphrase=None, quorum_threshold=255, quorum_shares=255, signing_pub=b"\x31" * 32
+    )
+    inputs = replace(inputs, origin=DocumentOrigin("rebuilt_backup"), recovery_meta=meta)
+    layout, texts = printed_pages(inputs)
     assert "rebuilt backup" in texts[0].lower()
-    assert "2 of 3" in texts[0]
-    assert "31" * 32 in texts[0].replace(" ", "")
+    _check_recovery_fields(
+        layout, {"recovery_quorum": "255 of 255", "recovery_signing_public_key": "31" * 32}
+    )
 
 
 @pytest.mark.parametrize("design", DESIGNS)
@@ -141,7 +181,10 @@ def test_rebuilt_recovery_title_fits_with_quorum_and_key(tmp_path, design, size)
 def test_update_recovery_prints_dependencies_with_just_the_key(tmp_path, design, size, mode):
     """Add files prints the key alone, with an authentication frame and a main frame."""
     inputs = document(tmp_path, design, "recovery", paper=size)
-    frame = replace(inputs.frames[0], doc_id=b"\x55" * 8)
+    # Force a continuation without filling extra pages on the smaller layouts.
+    payload = 900 if size == A5 or design in ("forge", "sentinel") else 2400
+    frame = replace(inputs.frames[0], doc_id=b"\x55" * 8, data=b"s" * payload)
+    auth = replace(frame, frame_type=FrameType.AUTH, data=b"a" * 160)
     inputs = replace(
         inputs,
         frames=(frame,),
@@ -158,12 +201,17 @@ def test_update_recovery_prints_dependencies_with_just_the_key(tmp_path, design,
             quorum_label="Root Backup Recovery",
         ),
         fallback_sections=(
-            FallbackSection(AUTH_FALLBACK_LABEL, replace(frame, frame_type=FrameType.AUTH)),
+            FallbackSection(AUTH_FALLBACK_LABEL, auth),
             FallbackSection(MAIN_FALLBACK_LABEL, frame),
         ),
     )
     layout, texts = printed_pages(inputs)
     first = _check_update(inputs, texts)
-    assert "31" * 32 in first.replace(" ", "")
+    _check_recovery_fields(layout, {"recovery_signing_public_key": "31" * 32})
+    if size == A5 and design in ("forge", "sentinel"):
+        # Both share the compact layout. Only Forge reserves page one for AUTH.
+        assert "auth frame 01." in first
+        starts = [i for i, text in enumerate(texts, 1) if "main frame 01." in text.lower()]
+        assert starts == ([2] if design == "forge" else [1])
     if design == "sentinel" and size != A5 and mode == UpdateMode.INCREMENTAL:
         _check_sentinel_lists(layout.pages[0], first, update=True)

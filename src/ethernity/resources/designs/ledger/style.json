@@ -267,6 +267,7 @@
       "recovery-continuation": [
         {"key": "paper", "kind": "group", "box": [0, 0, 0, 0], "ref": "paper"},
         {"key": "title", "kind": "text", "box": [14, 14.4, 182, 8.5], "text": "{copy_title_upper}", "style": "document-title", "fit": "shrink", "min_size": 10},
+        {"key": "subtitle", "kind": "text", "box": [14, 23.4, 182, 4], "text": "{copy_subtitle_upper}", "style": "document-subtitle", "fit": "shrink", "visible": "extension"},
         {"key": "id", "kind": "text", "box": [14, 28, 50, 4], "text": "{document_id_label_upper}: {doc_id}", "style": "metadata-value", "font_size": 6.7, "fit": "shrink"},
         {"key": "created", "kind": "text", "box": [68, 28, 76, 4], "text": "{created_timestamp}", "style": "metadata-value", "font_size": 6.7},
         {"key": "divider", "kind": "rule", "box": [14, 35, 182, 0.35], "fill": "#2b3f46"},

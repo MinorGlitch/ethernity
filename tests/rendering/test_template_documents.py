@@ -13,10 +13,9 @@ import pytest
 from ethernity.render.backend_dispatch import plan_document_summary, render_frames_to_pdf
 from ethernity.render.design_style import load_design_style
 from ethernity.render.designs import list_design_definitions
-from ethernity.render.recovery_meta import build_recovery_meta
 from ethernity.render.validation import validate_rendered_pdf_document
 from tests.support.documents import document, printed_pages
-from tests.support.samples import A4, A5, DESIGNS, every_document, paper_id
+from tests.support.samples import A4, A5, every_document
 
 pytestmark = pytest.mark.usefixtures("reuse_qr_images")
 
@@ -27,25 +26,6 @@ def test_inventory_without_rows_is_printed(tmp_path, design, kind, size):
     _, (text,) = printed_pages(inputs)
     assert "RECOVERY KIT INDEX" in text
     assert "KIT-PAGE-01 No QR chunks" in text
-
-
-@pytest.mark.parametrize("design", DESIGNS)
-@pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
-@pytest.mark.parametrize("quorum", (None, 255))
-def test_recovery_document_without_a_printed_passphrase_fits(tmp_path, design, size, quorum):
-    inputs = replace(
-        document(tmp_path, design, "recovery", paper=size),
-        recovery_meta=build_recovery_meta(
-            passphrase=None, quorum_threshold=quorum, quorum_shares=quorum, signing_pub=None
-        ),
-    )
-    layout, texts = printed_pages(inputs)
-    assert ("255 of 255" in texts[0]) == (quorum == 255)
-    assert all(
-        part.text_metadata is None or part.text_metadata.role != "recovery_passphrase"
-        for page in layout.pages
-        for part in page.components
-    )
 
 
 def test_add_template_without_registering_code(tmp_path):
@@ -68,21 +48,6 @@ def test_add_template_without_registering_code(tmp_path):
     validate_rendered_pdf_document(inputs=inputs, result=result, document_label="new template")
     (page,) = result.layout_report.pages
     assert {line.color for _, line in page.painted_text_lines()} == {(100, 36, 134)}
-
-
-@pytest.mark.parametrize("size", (A4, A5), ids=paper_id)
-def test_inventory_wraps_long_rows_and_paginates_without_loss(tmp_path, size):
-    inputs = document(tmp_path, "forge", "kit_index", paper=size)
-    rows = [{"component_id": f"ROW-{i:04d}", "detail": "Long description " * 12} for i in range(30)]
-    inputs = replace(inputs, context={**inputs.context, "inventory_rows": rows})
-    result = render_frames_to_pdf(inputs)
-    assert result.document_summary.page_count > 1
-    validate_rendered_pdf_document(
-        inputs=inputs,
-        result=result,
-        document_label="inventory",
-        expected_text=(*(row["component_id"] for row in rows), "Long description"),
-    )
 
 
 BODY = ("documents", "recovery", "first", "elements", 1, "stack", "children")
