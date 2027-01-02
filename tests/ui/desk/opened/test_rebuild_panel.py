@@ -275,6 +275,7 @@ async def test_a_paper_that_is_changed_after_r_is_in_the_last_look(tmp_path: Pat
     try:
         async with open_rebuild(tmp_path, read_contents=read) as desk:
             await desk.say_newest()
+            await desk.wait_to_see("Recovery guide")
             await desk.click("Recovery guide")
             await desk.wait_to_see("Counting pages", "s paper size", "Review pages  r")
             # The look waits, because the pages are still being read to count the new ones.

@@ -163,11 +163,11 @@ async def open_rebuild(
     check_folder: Callable[[RebuildRequest, Path], JobIssue | None] = check_rebuild_folder,
     size: tuple[int, int] = (120, 36),
     save_in: Path | None = None,
-    clock: Callable[[], float] | None = None,
+    host: Host | None = None,
 ) -> AsyncIterator[RebuildDesk]:
     """Rebuild a made-up backup that lies in ``folder``. Without others it has 3 sheets."""
 
-    host = Host(clock) if save_in is None else _PictureHost(save_in)
+    host = _PictureHost(save_in) if save_in is not None else host or ScreenHost()
     snapshots = found or (WITH_SHEETS,)
     sheets = 3 if snapshots[-1].sheets else 0
     run, pages = HeldRun(), HeldChecks(at="the pages")
@@ -307,12 +307,13 @@ async def open_restore(
     check_folder: Callable[[Path], JobIssue | None] = check_restore_folder,
     save_in: Path | None = None,
     progress_only: int | None = None,
+    host: Host | None = None,
     size: tuple[int, int] = (120, 36),
 ) -> AsyncIterator[RestoreDesk]:
     """Restore a made-up backup that lies in ``folder``. ``check`` looks at more pages for it."""
 
     snapshots = found or (open_snapshot(),)
-    host = Host() if save_in is None else _PictureHost(save_in)
+    host = _PictureHost(save_in) if save_in is not None else host or ScreenHost()
     host.animation_level = "none"
     run, pages = HeldFiles(snapshots[-1], progress_only), HeldChecks(at="the pages")
     with (

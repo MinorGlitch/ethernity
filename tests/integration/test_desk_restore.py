@@ -19,7 +19,7 @@ from ethernity.app.desk.opening.scanned_files import ScannedFiles
 from ethernity.app.desk.screens.run import RunScreen
 from ethernity.jobs.shared.recovery.service import RestoreResult
 from tests.support.commands import backup_folder
-from tests.support.desk import contents
+from tests.support.desk import Host, contents
 from tests.support.opened_backup import OpenedBackup, open_backup
 
 pytestmark = pytest.mark.portability
@@ -43,7 +43,7 @@ async def restore(desk: OpenedBackup) -> None:
 async def restore_with_sheets(backup: Path, names: tuple[str, str]) -> None:
     """Load the first sheet of three and then the last one, as they turn up."""
 
-    async with open_backup(backup) as desk:
+    async with open_backup(backup, host=Host()) as desk:
         await desk.open("qr_document.pdf")
         await desk.wait_to_see("signed, locked", "No shards yet", timeout=120)
         first, second = names
@@ -70,7 +70,7 @@ async def test_a_backup_is_restored_on_the_desk_with_two_of_its_sheets(
 async def restore_with_passphrase(folder: Path, said: list[str]) -> None:
     """``said`` gets what is on screen, and what the tasks and the run tell about themselves."""
 
-    async with open_backup(folder) as desk:
+    async with open_backup(folder, host=Host()) as desk:
 
         def note() -> None:
             screen = desk.host.screen

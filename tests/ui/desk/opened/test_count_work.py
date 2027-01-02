@@ -192,7 +192,7 @@ async def test_a_page_that_is_gone_is_told_with_the_next_design(
         moved = page.rename(tmp_path / "page-2.png")
         await change_design(opened)
         assert await pages(opened) is None
-        assert opened.sees("Pages can't be counted")
+        await opened.wait_to_see("Pages can't be counted")
         moved.rename(page)
         await opened.press("left")
         await opened.wait_to_see("Sentinel")
@@ -212,7 +212,7 @@ async def test_size_warning_survives_a_design_change(
         await opened.wait_to_see("Too much for one backup")
         await change_design(opened)
         assert await pages(opened) is None
-        assert opened.sees("Too much for one backup")
+        await opened.wait_to_see("Too much for one backup")
 
 
 async def test_rebuild_releases_the_files_prepared_for_a_count(

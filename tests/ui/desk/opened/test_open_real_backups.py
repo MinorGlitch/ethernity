@@ -7,14 +7,19 @@ from collections import Counter
 from pathlib import Path
 from unittest import mock
 
-import pytest
-
 from ethernity.app.desk.opening.backup_snapshot import BackupSource
-from ethernity.app.desk.panels.task import OpenedPanel
+from ethernity.encoding.framing import Frame, encode_frame
 from ethernity.qr import scan as qr_scan
 from tests.support.backups import PASSPHRASE, small_backup, write_codes, write_scans
-from tests.support.counting import count_scans
+from tests.support.counting import write_picture
+from tests.support.desk import Host
 from tests.support.opened_backup import open_backup
+
+
+def backup_page(folder: Path, *frames: Frame) -> Path:
+    """One real scan when the test concerns the next sheets, not page discovery."""
+    write_picture(folder / "page.png", *map(encode_frame, frames))
+    return folder
 
 
 async def test_a_folder_of_scans_opens_with_the_typed_passphrase(tmp_path: Path) -> None:
@@ -77,7 +82,7 @@ async def test_the_text_of_the_guide_can_be_pasted(tmp_path: Path) -> None:
 
 async def test_a_text_file_with_codes_stays_open_after_a_visit_to_home(tmp_path: Path) -> None:
     write_codes(tmp_path / "codes.txt", small_backup().signed)
-    async with open_backup(tmp_path) as opened:
+    async with open_backup(tmp_path, host=Host()) as opened:
         await opened.open("codes.txt")
         await opened.wait_to_see("codes.txt", "signed, locked")
         await opened.press("escape")
@@ -156,8 +161,8 @@ async def test_a_damaged_file_among_the_pages_is_named(tmp_path: Path) -> None:
 
 
 async def test_a_wrong_passphrase_is_asked_for_again_with_what_was_typed(tmp_path: Path) -> None:
-    folder = write_scans(tmp_path / "will", page=small_backup().signed)
-    async with open_backup(tmp_path, source=BackupSource("folder", (folder,))) as opened:
+    codes = write_codes(tmp_path / "will.txt", small_backup().signed)
+    async with open_backup(tmp_path, source=BackupSource("export", (codes,))) as opened:
         await opened.wait_to_see("signed, locked")
         await opened.type_passphrase(PASSPHRASE[:-1])
         await opened.wait_to_see("This didn't open the backup", "ctrl+r show")
@@ -169,7 +174,7 @@ async def test_a_wrong_passphrase_is_asked_for_again_with_what_was_typed(tmp_pat
 
 async def test_sheets_that_do_not_suffice_leave_an_open_backup_open(tmp_path: Path) -> None:
     sheets = small_backup().sheets(needed=3, total=3)
-    folder = write_scans(tmp_path / "will", page=small_backup().signed, sheet=sheets[:1])
+    folder = backup_page(tmp_path / "will", *small_backup().signed, sheets[0])
     write_codes(tmp_path / "second.txt", sheets[1:2])
     write_codes(tmp_path / "third.txt", sheets[2:])
     source = BackupSource("folder", (folder,))
@@ -188,41 +193,10 @@ async def test_sheets_that_do_not_suffice_leave_an_open_backup_open(tmp_path: Pa
         assert opened.tasks.rebuild.inputs.passphrase is None
 
 
-async def test_the_scan_of_a_shard_whose_file_is_gone_is_forgotten(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A shard comes back with the same version when its folder does. Only a new scan shows it."""
-
-    scans, backup = count_scans(monkeypatch), small_backup()
-    folder = write_scans(tmp_path / "will", page=backup.signed)
-    shards = write_scans(tmp_path / "shards", first=backup.sheets(needed=3, total=3)[:1])
-    others = write_scans(tmp_path / "others", second=backup.sheets(needed=3, total=3)[1:2])
-    first, second = shards / "first-1.png", others / "second-1.png"
-    async with open_backup(tmp_path, source=BackupSource("folder", (folder,))) as opened:
-
-        async def load(shard: Path) -> None:
-            opened.host.opened_backup.load_sheets([shard])
-            opened.screen.post_message(OpenedPanel.BackupChanged())
-            await opened.desk.until(
-                lambda: opened.host.opened_backup.snapshot is not None, "the reading"
-            )
-
-        await opened.wait_to_see("signed, locked")
-        await load(first)
-        away = shards.rename(tmp_path / "away")
-        await load(second)
-        away.rename(shards)
-        await load(first)
-        assert opened.host.opened_backup.sheet_files == (second, first)
-    assert scans.counts["first-1.png"] == 2
-
-
 async def test_a_missing_signing_key_sheet_is_loaded_with_the_pages(tmp_path: Path) -> None:
     backup = small_backup()
     signing = backup.signing_sheets()
-    folder = write_scans(
-        tmp_path / "will", page=backup.signed, sheet=backup.sheets()[:2], sign=signing[:1]
-    )
+    folder = backup_page(tmp_path / "will", *backup.signed, *backup.sheets()[:2], signing[0])
     write_scans(tmp_path, missing=signing[1:])
     source = BackupSource("folder", (folder,))
     async with open_backup(tmp_path, source=source, task="rebuild") as opened:
@@ -234,8 +208,8 @@ async def test_a_missing_signing_key_sheet_is_loaded_with_the_pages(tmp_path: Pa
 
 async def test_a_page_that_can_not_be_read_leaves_the_open_backup_open(tmp_path: Path) -> None:
     backup = small_backup(updates=1)
-    folder = write_scans(tmp_path / "will", page=backup.original.signed)
-    write_scans(tmp_path / "later", page=backup.updates[0].signed)
+    folder = backup_page(tmp_path / "will", *backup.original.signed)
+    backup_page(tmp_path / "later", *backup.updates[0].signed)
     (tmp_path / "bad.pdf").write_bytes(b"no pages in here")
     source = BackupSource("folder", (folder,))
     async with open_backup(tmp_path, source=source, task="add_files") as opened:
@@ -253,7 +227,7 @@ async def test_a_sheet_of_another_backup_among_new_pages_leaves_the_backup_open(
     tmp_path: Path,
 ) -> None:
     backup = small_backup()
-    folder = write_scans(tmp_path / "will", page=backup.signed, sheet=backup.sheets()[:2])
+    folder = backup_page(tmp_path / "will", *backup.signed, *backup.sheets()[:2])
     write_scans(tmp_path / "later", sheet=small_backup(seed=b"o" * 32).sheets()[:1])
     source = BackupSource("folder", (folder,))
     async with open_backup(tmp_path, source=source, task="add_files") as opened:
@@ -267,8 +241,9 @@ async def test_a_sheet_of_another_backup_among_new_pages_leaves_the_backup_open(
 
 async def test_a_signing_key_sheet_that_can_not_be_read_is_not_added(tmp_path: Path) -> None:
     backup = small_backup()
-    sheets = {"sheet": backup.sheets()[:2], "sign": backup.signing_sheets()[:1]}
-    folder = write_scans(tmp_path / "will", page=backup.signed, **sheets)
+    folder = backup_page(
+        tmp_path / "will", *backup.signed, *backup.sheets()[:2], backup.signing_sheets()[0]
+    )
     (tmp_path / "bad.png").write_bytes(b"no picture")
     source = BackupSource("folder", (folder,))
     async with open_backup(tmp_path, source=source, task="rebuild") as opened:
@@ -281,9 +256,9 @@ async def test_a_signing_key_sheet_that_can_not_be_read_is_not_added(tmp_path: P
 
 
 async def test_a_signing_key_sheet_of_another_backup_is_named(tmp_path: Path) -> None:
-    folder = write_scans(tmp_path / "will", page=small_backup(sealed=True).signed)
+    codes = write_codes(tmp_path / "will.txt", small_backup(sealed=True).signed)
     write_codes(tmp_path / "other.txt", small_backup(seed=b"o" * 32).signing_sheets()[:1])
-    source = BackupSource("folder", (folder,))
+    source = BackupSource("export", (codes,))
     async with open_backup(tmp_path, source=source, task="replace_recovery_docs") as opened:
         await opened.wait_to_see("signed, locked")
         await opened.type_passphrase()

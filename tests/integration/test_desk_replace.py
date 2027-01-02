@@ -8,7 +8,7 @@ import pytest
 
 from ethernity.jobs.replace.service import ReplacementResult
 from tests.support.commands import backup_folder, run_command
-from tests.support.desk import contents
+from tests.support.desk import Host, contents
 from tests.support.opened_backup import open_backup
 
 pytestmark = pytest.mark.portability
@@ -17,7 +17,7 @@ pytestmark = pytest.mark.portability
 async def make_new_sheets(backup: Path, old: tuple[str, str]) -> None:
     """Open the pages with two old sheets, and make five new ones of which three are needed."""
 
-    async with open_backup(backup, task="replace_recovery_docs") as desk:
+    async with open_backup(backup, task="replace_recovery_docs", host=Host()) as desk:
         await desk.open("qr_document.pdf")
         await desk.wait_to_see("signed, locked")
         await desk.press("a")

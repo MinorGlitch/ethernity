@@ -28,7 +28,6 @@ from typing import Any, Generic, TypeVar
 from unittest import mock
 
 from textual import events
-from textual.message import Message
 from textual.widgets import OptionList
 
 from ethernity.app.desk.file_rows import FolderListing, list_folder
@@ -70,7 +69,7 @@ from ethernity.app.desk.screens.opened import OpenDesk
 from ethernity.app.desk.task_types import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from tests.support.backups import PASSPHRASE
-from tests.support.desk import Host, OpenDialog, open_desk
+from tests.support.desk import Host, OpenDialog, ScreenHost, open_desk
 from tests.support.waiting import PATIENCE, wait_for_the_test
 
 ID = "8d44f12960c1b7aa"
@@ -252,7 +251,6 @@ class OpenedBackup(OpenDialog):
     """An opened backup on screen."""
 
     screen: OpenDesk
-    _queued: list[str]
 
     @property
     def tasks(self) -> TaskModels:
@@ -355,12 +353,6 @@ class OpenedBackup(OpenDialog):
         version = chosen_version(self.tasks.restore, snapshot) if snapshot is not None else None
         return version.name if version is not None else ""
 
-    async def press_while_versions_come(self, first: str, *keys: str) -> None:
-        """Press a key that fills the list of versions again, and the others while it does so."""
-        self._queued.extend(keys)
-        await self.press(first)
-        await self.desk.until(lambda: not self._queued, "the versions to reload")
-
     async def go_to(self, key: str, task: OpenTask) -> None:
         await self.press(key)
         await self.desk.until(lambda: self.task == task, task)
@@ -424,16 +416,7 @@ async def open_backup(
     ``source`` was opened before. Without ``check``, any new pages may join a made-up backup.
     """
     made_up = _all_can_join if isinstance(read, MadeUp) else check_pages
-    host = host or Host()
-    queued: list[str] = []
-
-    def during_reload(_message: Message) -> None:
-        # Wait for the gap between removing old version rows and highlighting the new ones.
-        if queued and opened.screen.query_one(VersionList).choosing and not opened.lit_version:
-            for key in queued:
-                host.post_message(events.Key(key, None).set_sender(host))
-            queued.clear()
-
+    host = host or ScreenHost()
     host.tasks = TaskModels.fresh(SettingsTaskState.from_current(DEFAULT_CONFIG_PATH))
     if added:
         folders = [path for path in added if path.is_dir()]
@@ -452,9 +435,8 @@ async def open_backup(
         ),
         mock.patch.object(task_panel, "list_folder", read_folder),
     ):
-        async with open_desk(host, size=size, watch=during_reload) as desk:
+        async with open_desk(host, size=size) as desk:
             opened = view(desk, host)
-            opened._queued = queued
             opened.screen = OpenDesk(host.tasks, host.opened_backup, task)
             try:
                 await desk.show(opened.screen, opened.answers.append)

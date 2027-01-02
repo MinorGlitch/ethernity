@@ -11,6 +11,7 @@ from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenProblem
 from ethernity.app.desk.screens.run import RunScreen
 from ethernity.app.desk.widgets.dialogs import TaskScreen
 from tests.support.commands import needs_folder_rights
+from tests.support.desk import Host
 from tests.support.new_place_tasks import held_place, open_restore
 from tests.support.opened_backup import (
     HeldChecks,
@@ -75,7 +76,7 @@ async def test_what_is_wrong_and_what_helps_are_told_and_nothing_can_be_restored
 async def test_a_short_list_that_does_not_fit_can_be_reached_and_moved(tmp_path: Path) -> None:
     files = {f"folder-{number:02}/file-{number:02}.txt": 1000 for number in range(20)}
     async with open_restore(tmp_path, with_files(files), size=SMALLEST_WINDOW) as desk:
-        await desk.wait_to_see("folder-00/", "Restore files  r")
+        await desk.wait_to_see("folder-00/", "Restore files  r", "update 02")
         assert not desk.sees("file-19.txt")
         await desk.click("update 02")
         await desk.press("tab", "end")
@@ -116,7 +117,7 @@ async def test_a_folder_that_can_not_be_used_is_told_and_another_one_can_be_chos
 async def test_a_usual_folder_that_was_filled_meanwhile_gives_way_to_a_new_one(
     tmp_path: Path,
 ) -> None:
-    async with open_restore(tmp_path) as desk:
+    async with open_restore(tmp_path, host=Host()) as desk:
         await desk.wait_to_see("restored-files/", "Restore files  r")
         await desk.go_home()
         (tmp_path / "restored-files").mkdir()
@@ -131,7 +132,7 @@ async def test_a_new_usual_folder_that_can_not_be_made_is_told_at_once(tmp_path:
     backups.mkdir()
     source = BackupSource("folder", (backups / "backup-8d44f129",))
     try:
-        async with open_restore(tmp_path, source=source) as desk:
+        async with open_restore(tmp_path, source=source, host=Host()) as desk:
             await desk.wait_to_see("restored-files/", "Restore files  r")
             await desk.go_home()
             # The old one can still be used, but it is no longer a new one.
@@ -210,7 +211,7 @@ async def test_a_chosen_folder_is_kept_when_the_user_goes_home_right_after(tmp_p
     elsewhere.mkdir()
     (elsewhere / "mine.txt").write_text("mine", encoding="utf-8")
     with held_place() as place:
-        async with open_restore(records) as desk:
+        async with open_restore(records, host=Host()) as desk:
             await desk.wait_to_see("Restore files  r")
             await desk.nothing_at_work()
             await desk.press("w")

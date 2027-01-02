@@ -9,6 +9,7 @@ import pytest
 
 from ethernity.app.desk.panels.replace import SheetValues
 from tests.support.commands import needs_folder_rights
+from tests.support.desk import Host
 from tests.support.opened_backup import HeldChecks, open_snapshot
 from tests.support.samples import SMALLEST_WINDOW
 from tests.support.update_tasks import (
@@ -152,7 +153,7 @@ async def test_a_last_minute_change_is_reviewed_and_kept_when_going_back(tmp_pat
 
 
 async def test_after_the_sheets_are_made_comes_home(tmp_path: Path) -> None:
-    async with open_replace(tmp_path) as desk:
+    async with open_replace(tmp_path, host=Host()) as desk:
         await desk.last_look()
         assert desk.sees("Create 3 new shards?", "Enough of the old shards still open it.")
         assert not desk.sees("may not contain the latest")

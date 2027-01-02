@@ -10,10 +10,17 @@ import pytest
 from ethernity.app.desk.opening.backup_reader import read_backup
 from ethernity.app.desk.opening.backup_snapshot import BackupSource
 from ethernity.app.desk.opening.open_backup import OpenBackup
+from ethernity.app.desk.panels.rebuild_facts import read_contents
 from ethernity.encoding.framing import Frame
 from ethernity.jobs.rebuild.request import RebuildRequest
-from ethernity.jobs.rebuild.service import rebuild
-from tests.support.backups import PASSPHRASE, SmallBackup, small_backup, write_codes, write_scans
+from tests.support.backups import (
+    FILES,
+    PASSPHRASE,
+    SmallBackup,
+    small_backup,
+    write_codes,
+    write_scans,
+)
 from tests.unit.app.opening.backups import load, read
 
 pytestmark = [pytest.mark.slow, pytest.mark.usefixtures("scans")]
@@ -103,8 +110,8 @@ def test_a_rebuild_goes_on_without_sheets_that_wait_for_more(tmp_path: Path) -> 
     opened.activate("rebuild", state)
     assert (state.inputs.passphrase, state.inputs.recovery_payload_files) == (PASSPHRASE, [])
     state.allow_printed_passphrase = True
-    result = rebuild(state).backup
-    assert result.output_paths and all(path.is_file() for path in result.output_paths)
+    assert not state.issues()
+    assert {file.path: file.data for file in read_contents(state).files} == FILES
 
 
 def test_signing_key_sheets_among_the_pages_wait_for_all_recovery_sheets(tmp_path: Path) -> None:

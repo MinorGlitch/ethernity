@@ -9,12 +9,13 @@ from unittest import mock
 from ethernity.jobs.rebuild.request import RebuildRequest
 from ethernity.jobs.shared.backup_facts import BackupResult
 from ethernity.jobs.shared.issues import JobIssue
+from tests.support.desk import Host
 from tests.support.new_place_tasks import BARE, open_rebuild
 from tests.support.samples import LARGE_WINDOW
 
 
 async def test_the_new_backup_is_ready_and_the_old_sheets_still_matter(tmp_path: Path) -> None:
-    async with open_rebuild(tmp_path) as desk:
+    async with open_rebuild(tmp_path, host=Host()) as desk:
         await desk.say_newest()
         await desk.start()
         (run,) = desk.run.states

@@ -25,6 +25,7 @@ from ethernity.app.desk.opening.backup_snapshot import (
 )
 from ethernity.app.desk.opening.open_backup import OpenBackup
 from ethernity.app.desk.opening.sheets import SheetsIn, SheetTarget, check_sheets
+from ethernity.app.desk.panels.rebuild_facts import read_contents
 from ethernity.app.desk.preferences import SettingsTaskState
 from ethernity.app.desk.screens.run import RunScreen
 from ethernity.app.desk.task_types import TaskModels
@@ -37,7 +38,6 @@ from ethernity.formats.extension_mode import UpdateMode
 from ethernity.jobs.add_files.request import AddFilesRequest
 from ethernity.jobs.add_files.service import AddFilesAssessment
 from ethernity.jobs.rebuild.request import RebuildRequest
-from ethernity.jobs.rebuild.service import rebuild
 from ethernity.jobs.replace.request import ReplacementRecoveryRequest
 from ethernity.jobs.replace.service import replace_recovery_docs
 from ethernity.jobs.restore.service import RestoreRequest
@@ -785,8 +785,8 @@ def test_tasks_use_only_matching_sheets_when_a_foreign_one_is_also_loaded(tmp_pa
     backup.activate("rebuild", state)
     assert state.backup_folder == pages and state.inputs.source_paths == []
     assert state.inputs.recovery_payload_files == [right]
-    result = rebuild(state).backup
-    assert result.output_paths and all(path.is_file() for path in result.output_paths)
+    assert not state.issues()
+    assert {file.path: file.data for file in read_contents(state).files} == FILES
 
 
 def test_new_sheets_for_a_sealed_backup_with_a_wrong_signing_key_sheet_loaded(

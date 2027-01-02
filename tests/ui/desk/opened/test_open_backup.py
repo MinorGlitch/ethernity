@@ -11,10 +11,12 @@ from threading import Event
 from unittest import mock
 
 import pytest
+from textual import events
 
 from ethernity.app.desk.opening.backup_files import PagesToAdd
 from ethernity.app.desk.opening.backup_snapshot import BackupSource, OpenBackupSnapshot, OpenTask
 from ethernity.app.desk.panels.versions import VersionList
+from tests.support.desk import Host
 from tests.support.new_place_tasks import open_rebuild, open_restore
 from tests.support.opened_backup import (
     WRONG_PASSPHRASE,
@@ -128,7 +130,7 @@ async def test_only_one_reading_at_a_time_when_another_backup_is_opened(tmp_path
 
 async def test_coming_back_during_a_reading_waits_for_it_to_end(tmp_path: Path) -> None:
     read = MadeUp(open_snapshot(), held=True)
-    async with open_backup(tmp_path, read=read, source=PAGES) as opened:
+    async with open_backup(tmp_path, read=read, source=PAGES, host=Host()) as opened:
         await opened.wait_to_see("Still reading it")
         await asyncio.to_thread(_wait_for, read)
         await opened.press("escape")
@@ -234,6 +236,24 @@ async def test_up_and_down_choose_the_version_to_restore(tmp_path: Path) -> None
         await opened.desk.until(lambda: opened.tasks.restore.extension_index == 1, "update 01")
 
 
+async def press_during_reload(opened: OpenedBackup, first: str, second: str) -> None:
+    """Send the second key after the old rows leave but before a new row is lit."""
+    versions = opened.screen.query_one(VersionList)
+    extend = versions.extend
+    sent = False
+
+    def refill(rows):
+        nonlocal sent
+        if not sent and versions.choosing and not opened.lit_version:
+            sent = True
+            opened.host.post_message(events.Key(second, None).set_sender(opened.host))
+        return extend(rows)
+
+    with mock.patch.object(versions, "extend", refill):
+        await opened.press(first)
+        await opened.desk.until(lambda: sent, "the versions to reload")
+
+
 @pytest.mark.parametrize("key,version", [("up", "update 01"), ("down", "update 03")])
 async def test_a_step_while_the_list_is_refilling_starts_from_the_chosen_version(
     tmp_path: Path, key: str, version: str
@@ -244,7 +264,7 @@ async def test_a_step_while_the_list_is_refilling_starts_from_the_chosen_version
         await opened.press("up", "up")
         await opened.desk.until(lambda: opened.chosen_version == "update 02", "the middle update")
         await opened.go_to("2", "add_files")
-        await opened.press_while_versions_come("1", key)
+        await press_during_reload(opened, "1", key)
         await opened.desk.until(
             lambda: opened.lit_version == opened.chosen_version == version, version
         )
@@ -277,7 +297,7 @@ async def test_the_line_of_keys_is_of_the_lit_option_when_a_key_comes_early(tmp_
         await opened.press("m")
         await opened.wait_to_see("More options", "Unsigned pages", "change")
         # Unsigned pages are allowed, so the backup is read again behind the options.
-        await opened.press_while_versions_come("right", "down")
+        await press_during_reload(opened, "right", "down")
         await opened.wait_to_see("More options", "allow", "enter choose")
         assert not opened.sees("←→ change")
 

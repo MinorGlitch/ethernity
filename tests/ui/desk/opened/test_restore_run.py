@@ -11,6 +11,7 @@ from textual.widgets import Digits
 from ethernity.jobs.shared.notices import WorkflowNotice
 from ethernity.jobs.shared.recovery.service import RestoreResult
 from tests.support.commands import needs_folder_rights
+from tests.support.desk import Host
 from tests.support.new_place_tasks import RestoreDesk, open_restore
 from tests.support.opened_backup import FILES, open_snapshot, with_versions
 from tests.support.samples import LARGE_WINDOW, SMALLEST_WINDOW
@@ -24,7 +25,7 @@ def saved(folder: Path) -> dict[str, int]:
 
 
 async def test_the_files_come_back_into_a_folder_of_their_own(tmp_path: Path) -> None:
-    async with open_restore(tmp_path) as desk:
+    async with open_restore(tmp_path, host=Host()) as desk:
         await desk.look()
         assert desk.sees("backup 8d44f129", "3 files, 17.6 KB", "legal/", "accounts.kdbx")
         assert desk.sees("legal/  1", "Files  2", *NAMES)

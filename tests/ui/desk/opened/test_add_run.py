@@ -14,6 +14,7 @@ import pytest
 
 from ethernity.app.desk.opening.backup_snapshot import OpenBackupSnapshot
 from ethernity.app.desk.panels.add_facts import UpdateFolderCheck
+from tests.support.desk import Host
 from tests.support.opened_backup import HeldChecks, sheet
 from tests.support.update_tasks import (
     FINGERPRINT,
@@ -76,7 +77,7 @@ async def test_a_finished_update_says_where_to_keep_it_and_leaves_nothing_behind
 ) -> None:
     records = files_to_add(tmp_path)
     submit = mock.Mock(wraps=update_saved_at_once)
-    async with open_add(records, run=submit) as desk:
+    async with open_add(records, run=submit, host=Host()) as desk:
         await desk.wait_to_see("Choose files  r")
         await desk.add("keys.txt")
         await desk.say_newest()

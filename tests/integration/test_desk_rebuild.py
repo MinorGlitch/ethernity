@@ -9,7 +9,7 @@ from pypdf import PdfReader
 
 from ethernity.jobs.shared.backup_facts import BackupResult
 from tests.support.commands import backup_folder, run_command
-from tests.support.desk import contents
+from tests.support.desk import Host, contents
 from tests.support.opened_backup import open_backup
 
 pytestmark = pytest.mark.portability
@@ -48,7 +48,7 @@ def _sheets(backup: Path) -> list[Path]:
 
 
 async def rebuild(folder: Path) -> None:
-    async with open_backup(folder, task="rebuild") as desk:
+    async with open_backup(folder, task="rebuild", host=Host()) as desk:
         await desk.open("old")
         # The sheets lie among the pages, so nobody has to type or load anything.
         await desk.wait_to_see("signed, unlocked", "deed.pdf", "1 question left", timeout=120)

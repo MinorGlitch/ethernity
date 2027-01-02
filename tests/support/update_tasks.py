@@ -44,7 +44,7 @@ from ethernity.jobs.shared.events import (
 )
 from ethernity.jobs.shared.issues import JobIssue
 from ethernity.render.errors import RenderValidationError
-from tests.support.desk import Host
+from tests.support.desk import Host, ScreenHost
 from tests.support.opened_backup import (
     ID,
     MadeUp,
@@ -245,7 +245,7 @@ async def open_add(
     find no pages.
     """
 
-    host = host or Host()
+    host = host or ScreenHost()
     if not animated:
         host.animation_level = "none"
     with (

@@ -165,7 +165,7 @@ async def test_what_an_update_lacks_is_not_said_to_be_since_an_earlier_one(
 
 async def test_an_update_says_how_many_files_of_the_one_before_it_has_not(tmp_path: Path) -> None:
     async with open_restore(tmp_path, many(), size=SMALLEST_WINDOW) as desk:
-        await desk.wait_to_see("Restore files  r", LACKS_BEGINS)
+        await desk.wait_to_see("Restore files  r", LACKS_BEGINS, "update 02", "update 01")
         assert said_under(desk, "update 02") == ["6 new", "2 not in this one", "newest you loaded"]
         assert said_under(desk, "update 01") == ["2 new, 1 changed"]
         # The words under the files are those of the chosen version.

@@ -248,6 +248,28 @@ def test_a_shard_that_changes_while_it_is_scanned_is_scanned_again(
     assert scans.counts["shard-1.png"] == 2
 
 
+def test_a_shard_that_disappears_must_be_scanned_again_when_its_folder_returns(
+    small: SmallBackup, pages: Path, tmp_path: Path, scans: CountedScans
+) -> None:
+    desk = opened(BackupSource.from_paths([pages]))
+    sheets = small.sheets(needed=3, total=3)
+    shards = write_scans(tmp_path / "shards", first=sheets[:1])
+    others = write_scans(tmp_path / "others", second=sheets[1:2])
+    first, second = shards / "first-1.png", others / "second-1.png"
+
+    desk.backup.load_sheets([first])
+    desk.read()
+    away = shards.rename(tmp_path / "away")
+    desk.backup.load_sheets([second])
+    desk.read()
+    away.rename(shards)
+    desk.backup.load_sheets([first])
+    desk.read()
+
+    assert desk.backup.sheet_files == (second, first)
+    assert scans.counts == once(*PAGES, "second-1.png") | {"first-1.png": 2}
+
+
 def test_a_shard_that_is_no_longer_loaded_is_forgotten(
     small: SmallBackup, pages: Path, tmp_path: Path, scans: CountedScans
 ) -> None:

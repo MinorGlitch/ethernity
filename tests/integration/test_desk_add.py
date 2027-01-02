@@ -10,7 +10,7 @@ from pypdf import PdfReader
 from ethernity.app.desk.screens.run import RunScreen
 from ethernity.jobs.add_files.service import AddFilesExecutionResult
 from tests.support.commands import backup_folder, run_command
-from tests.support.desk import contents
+from tests.support.desk import Host, contents
 from tests.support.opened_backup import open_backup
 
 pytestmark = pytest.mark.portability
@@ -23,7 +23,7 @@ def pages(folder: Path) -> int:
 async def add_files(folder: Path, backup: Path) -> None:
     """Open the pages with two sheets, add a file and a folder, and make the update."""
 
-    async with open_backup(folder, task="add_files") as desk:
+    async with open_backup(folder, task="add_files", host=Host()) as desk:
         await desk.open(backup.name)
         await desk.wait_to_see(
             "signed, unlocked", "Did you ever print", "Choose files  r", timeout=120
