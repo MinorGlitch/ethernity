@@ -7,6 +7,7 @@ import errno
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, chdir
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -19,6 +20,7 @@ from ethernity.render.errors import RenderValidationError
 from tests.support.desk import Desk, desk, some_records
 from tests.support.runs import HeldRun, backup_job
 from tests.support.samples import USUAL_WINDOW
+from tests.support.screens import made_up_backup_count
 
 FILES = "notes.txt"
 CLAIM = "backups that live on paper"
@@ -47,7 +49,13 @@ async def desk_with_a_backup(records: Path) -> AsyncIterator[tuple[Desk, HeldRun
     tasks.backup.output_dir = output
     run = HeldRun()
     run.prepare(documents_to_make(tasks.backup).documents)
-    with run.held_job():
+    with (
+        run.held_job(),
+        patch(
+            "ethernity.app.desk.screens.backup.count_backup",
+            side_effect=lambda state, **_: made_up_backup_count(state),
+        ),
+    ):
         async with desk_in(records, tasks) as opened:
             try:
                 yield opened, run

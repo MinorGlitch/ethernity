@@ -16,8 +16,23 @@ from tests.support.samples import LARGE_WINDOW
 
 async def test_the_new_backup_is_ready_and_the_old_sheets_still_matter(tmp_path: Path) -> None:
     async with open_rebuild(tmp_path, host=Host()) as desk:
+        await desk.wait_to_see("Files inside", "17.6 KB", "legal/", "will-2026.pdf", "1.4 KB")
+        await desk.wait_to_see("one new combined backup", "New shards", "about 9")
+        await desk.wait_to_see("1 question left", "backup-‹id›/", "new folder here")
+        assert not desk.sees("left out") and not desk.sees("not in this one")
+        assert not desk.sees("Your passphrase will be")
+        await desk.press("r")
+        assert desk.task == "rebuild"
         await desk.say_newest()
-        await desk.start()
+        await desk.wait_to_see("About 12 pages and new shards", "Review pages  r")
+
+        await desk.look()
+        assert desk.sees("with everything up to update 02", "New shards")
+        assert desk.sees("The passphrase stays the same", "Use New backup to change it.")
+        assert desk.sees("Create the PDFs")
+        assert not desk.sees("may omit a newer")
+        await desk.press("enter")
+        await desk.desk.until(lambda: bool(desk.run.states), "the run")
         (run,) = desk.run.states
         assert isinstance(run, RebuildRequest) and not run.allow_printed_passphrase
         desk.run.go_on_to("begin 1")

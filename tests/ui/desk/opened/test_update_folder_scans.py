@@ -7,7 +7,7 @@ the same pages. The first look is held in the middle here, as one at many pages 
 from __future__ import annotations
 
 import shutil
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Event
@@ -77,22 +77,26 @@ def folder(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def held(scans: CountedScans, folder: Path) -> Iterator[HeldScan]:
-    look = HeldScan(scans, folder)
-    yield look
-    look.let_go()
+def held(scans: CountedScans, folder: Path) -> HeldScan:
+    return HeldScan(scans, folder)
 
 
 @asynccontextmanager
-async def adding(folder: Path, *added: Path) -> AsyncIterator[OpenedBackup]:
+async def adding(
+    folder: Path, *added: Path, held: HeldScan | None = None
+) -> AsyncIterator[OpenedBackup]:
     """Add files to the original, which sheets among its pages unlock."""
 
     small = small_backup(updates=1)
     pages = write_scans(folder / "will", page=small.original.signed, sheet=small.sheets()[:2])
     source = BackupSource("folder", (pages,))
     async with open_backup(folder, task="add_files", source=source, added=added) as opened:
-        await opened.wait_to_see("signed, unlocked", "Did you ever print an update 01?")
-        yield opened
+        try:
+            await opened.wait_to_see("signed, unlocked", "Did you ever print an update 01?")
+            yield opened
+        finally:
+            if held is not None:
+                held.let_go()
 
 
 async def _look_is_held(opened: OpenedBackup, held: HeldScan) -> None:
@@ -105,7 +109,7 @@ async def _look_is_held(opened: OpenedBackup, held: HeldScan) -> None:
 async def test_loading_the_update_while_its_folder_is_looked_at(
     tmp_path: Path, held: HeldScan
 ) -> None:
-    async with adding(tmp_path) as opened:
+    async with adding(tmp_path, held=held) as opened:
         await _look_is_held(opened, held)
         await opened.press("y")
         await opened.pick("Load the newer update", held.folder.name)
@@ -117,7 +121,7 @@ async def test_loading_the_update_while_its_folder_is_looked_at(
 
 async def test_choosing_files_while_the_folder_is_looked_at(tmp_path: Path, held: HeldScan) -> None:
     (tmp_path / "keys.txt").write_bytes(b"k" * 500)
-    async with adding(tmp_path) as opened:
+    async with adding(tmp_path, held=held) as opened:
         await _look_is_held(opened, held)
         await opened.press("r")
         await opened.pick("Add to the backup", "keys.txt")
@@ -137,7 +141,7 @@ async def test_going_on_to_the_last_look_while_the_folder_is_looked_at(
     tmp_path: Path, held: HeldScan
 ) -> None:
     (tmp_path / "keys.txt").write_bytes(b"k" * 500)
-    async with adding(tmp_path, tmp_path / "keys.txt") as opened:
+    async with adding(tmp_path, tmp_path / "keys.txt", held=held) as opened:
         await _look_is_held(opened, held)
         await opened.press("n")
         await opened.wait_to_see("Review pages  r")
@@ -161,7 +165,7 @@ async def test_coming_back_during_the_look_scans_each_good_page_of_a_refused_fol
     """One bad file refuses the folder. The second look tries it again, but not the good pages."""
 
     (held.folder / "torn.png").write_bytes(b"no picture")
-    async with adding(tmp_path) as opened:
+    async with adding(tmp_path, held=held) as opened:
         await _look_is_held(opened, held)
         await _visit_the_help(opened)
         held.let_go()
@@ -200,7 +204,7 @@ async def test_no_page_of_the_folder_is_scanned_when_it_can_not_be_loaded(
 async def test_reopening_the_same_backup_on_another_tab_discards_the_old_scan(
     tmp_path: Path, held: HeldScan
 ) -> None:
-    async with adding(tmp_path) as opened:
+    async with adding(tmp_path, held=held) as opened:
         await _look_is_held(opened, held)
         await opened.go_to("1", "restore")
         await opened.open("will")
@@ -218,7 +222,7 @@ async def test_an_update_that_goes_away_during_the_look_is_not_offered(
     tmp_path: Path, held: HeldScan
 ) -> None:
     (tmp_path / "keys.txt").write_bytes(b"k" * 500)
-    async with adding(tmp_path, tmp_path / "keys.txt") as opened:
+    async with adding(tmp_path, tmp_path / "keys.txt", held=held) as opened:
         await _look_is_held(opened, held)
         await opened.press("n")
         await opened.press("question_mark")
@@ -236,7 +240,7 @@ async def test_a_page_that_changes_during_the_look_is_scanned_again(
     tmp_path: Path, held: HeldScan
 ) -> None:
     (tmp_path / "keys.txt").write_bytes(b"k" * 500)
-    async with adding(tmp_path, tmp_path / "keys.txt") as opened:
+    async with adding(tmp_path, tmp_path / "keys.txt", held=held) as opened:
         await _look_is_held(opened, held)
         await opened.press("question_mark")
         await opened.desk.until(lambda: opened.task is None, "the help")

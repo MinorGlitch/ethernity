@@ -368,7 +368,7 @@ class Host(DeskApp):
 
 
 class ScreenHost(Host):
-    """For isolated screens. Dialogs and navigation tests keep Home underneath."""
+    """For isolated screens and dialogs. Navigation tests keep Home underneath."""
 
     def get_default_screen(self) -> Screen[None]:
         return Screen()
@@ -475,7 +475,7 @@ async def open_dialog(
     size: tuple[int, int] = (120, 36),
 ) -> AsyncIterator[OpenDialog]:
     """Build the dialog while the app runs, as on a real screen."""
-    host = Host()
+    host = ScreenHost()
     async with open_desk(host, size=size) as desk:
         opened = OpenDialog(desk, host)
         await desk.show(make(), opened.answers.append)

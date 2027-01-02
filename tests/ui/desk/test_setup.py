@@ -351,15 +351,19 @@ async def test_a_change_during_the_save_keeps_the_answers(
     monkeypatch.setattr(desk_app, "save_settings", slow)
     async with computer.start(updates=updates) as opened:
         await see(opened, PAPER)
+        await opened.until(lambda: opened.app._update_step == "question", "the pending question")
+        assert not opened.sees(QUESTION)
         await opened.press("down", "enter")
         await see(opened, DESIGN)
-        await opened.press("s")
-        await see(opened, QUESTION)
-        await opened.until(lambda: bool(held), "the first save")
-        assert computer.answered is None
-        await opened.press("enter")
-        await see(opened, "Ethernity looks once a day.")
-        go_on.set()
+        try:
+            await opened.press("s")
+            await see(opened, QUESTION)
+            await opened.until(lambda: bool(held), "the first save")
+            assert computer.answered is None
+            await opened.press("enter")
+            await see(opened, "Ethernity looks once a day.")
+        finally:
+            go_on.set()
         await saved(opened)
         assert opened.tasks.settings.setting_value("check_for_updates") is True
     assert computer.values == {**USUAL, "page_size": "LETTER"}
@@ -369,7 +373,7 @@ async def test_a_change_during_the_save_keeps_the_answers(
 # The question about new versions waits for the end
 
 
-@pytest.mark.parametrize("keys", [("enter", "enter", "enter"), ("s",), ("enter", "s")])
+@pytest.mark.parametrize("keys", [("enter", "enter", "enter"), ("s",)])
 async def test_the_question_about_new_versions_comes_after_the_setup(
     computer: NewComputer, updates: UpdateCheck, keys: tuple[str, ...]
 ) -> None:

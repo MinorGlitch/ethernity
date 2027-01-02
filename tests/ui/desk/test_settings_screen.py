@@ -490,12 +490,14 @@ async def test_a_folder_that_cannot_be_opened_is_told(
     monkeypatch.setattr(settings_screen, "open_folder", refuse)
     async with open_settings(tmp_path) as settings:
         await settings.light("Show the file")
-        await settings.press("enter")
-        await settings.desk.until(asked.is_set, "the viewer")
-        if leaves:
-            await settings.press("escape")
-            await settings.desk.until(lambda: settings.desk.open_task is None, "Home")
-        answer.set()
+        try:
+            await settings.press("enter")
+            await settings.desk.until(asked.is_set, "the viewer")
+            if leaves:
+                await settings.press("escape")
+                await settings.desk.until(lambda: settings.desk.open_task is None, "Home")
+        finally:
+            answer.set()
 
         await settings.wait_to_see("The folder can't be opened.")
 

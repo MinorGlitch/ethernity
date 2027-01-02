@@ -331,12 +331,13 @@ async def test_the_first_update_chooses_what_updates_hold(tmp_path: Path) -> Non
         await desk.desk.until(
             lambda: desk.state.update_mode == UpdateMode.INCREMENTAL, "the other kind of update"
         )
+        await desk.press("down", "left", "escape")
+        await desk.back()
+        await desk.wait_to_see("2 options changed")
 
 
 async def test_a_later_update_can_not_choose_it(tmp_path: Path) -> None:
-    async with open_add(
-        files_to_add(tmp_path), backup_with_updates(update_mode=UpdateMode.CUMULATIVE)
-    ) as desk:
+    async with open_add(files_to_add(tmp_path), backup_with_updates()) as desk:
         await desk.wait_to_see("Choose files  r")
         await desk.options()
         await desk.wait_to_see("Set by the first update")
@@ -351,12 +352,3 @@ async def test_the_design_and_the_paper_can_be_changed(tmp_path: Path) -> None:
         await desk.wait_until_gone("Sentinel")
         await desk.press("s")
         await desk.wait_until_gone("A4")
-
-
-async def test_two_changed_options_are_counted_in_the_bar(tmp_path: Path) -> None:
-    async with open_add(tmp_path) as desk:
-        await desk.wait_to_see("Choose files  r")
-        await desk.options()
-        await desk.press("down", "down", "down", "right", "down", "left", "escape")
-        await desk.back()
-        await desk.wait_to_see("2 options changed")

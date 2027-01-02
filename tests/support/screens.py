@@ -392,7 +392,7 @@ class OpenSettings:
 
     async def wait_until_saved(self, key: str, value: object) -> None:
         await self.desk.until(
-            lambda: self.saved(key) == value and not self.app_has.save_pending,
+            lambda: not self.app_has.save_pending and self.saved(key) == value,
             f"{key} to be saved as {value!r}",
         )
 
@@ -679,14 +679,15 @@ async def open_check(
     make_request: Callable[[], GeneratedRecoveryCheckRequest] = lambda: SAVED,
     papers: CheckPapers | None = None,
     *,
+    host: Host | None = None,
     size: tuple[int, int] = (120, 36),
 ) -> AsyncIterator[OpenCheck]:
-    """Open the dialog over Home, for the PDFs that ``make_request`` gives.
+    """Open the dialog for the PDFs that ``make_request`` gives.
 
     ``papers`` are for its pictures.
     """
 
-    host = Host()
+    host = host or ScreenHost()
     async with open_desk(host, size=size) as desk:
         dialog = OpenCheck(desk, host)
         await desk.show(CheckDialog(make_request, papers), dialog.answers.append)

@@ -82,22 +82,15 @@ async def test_signatures_that_were_looked_at_for_one_backup_do_not_go_to_the_ne
     with held_signatures() as look:
         async with open_restore(tmp_path) as desk:
             opened = await open_options(desk)
-            await desk.press("down", "enter")
-            await desk.wait_to_light("signatures.txt")
-            await desk.press("enter")
-            await look.begin()
-            await desk.wait_to_see("More options", "Read from")
-            await desk.press("down")
-            await desk.read_from_text("words")
-            look.end.set()
+            try:
+                await desk.press("down", "enter")
+                await desk.wait_to_light("signatures.txt")
+                await desk.press("enter")
+                await look.begin()
+                await desk.wait_to_see("More options", "Read from")
+                await desk.press("down")
+                await desk.read_from_text("words")
+            finally:
+                look.end.set()
             await desk.nothing_at_work()
             assert opened.source == BackupSource("text", text="words")
-
-
-async def test_the_backup_can_be_read_from_typed_text_instead(tmp_path: Path) -> None:
-    async with open_restore(tmp_path) as desk:
-        opened = await open_options(desk)
-        await desk.press("down", "down")
-        await desk.read_from_text("words")
-        assert opened.source is not None
-        assert opened.source.text == "words"

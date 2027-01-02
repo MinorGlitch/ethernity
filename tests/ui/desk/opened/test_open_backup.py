@@ -163,6 +163,7 @@ async def test_a_task_that_cannot_be_used_yet_says_why(tmp_path: Path) -> None:
         await opened.wait_to_see("Not with this backup", "This backup is sealed. It can't be")
         await opened.go_to("3", "replace_recovery_docs")
         await opened.wait_to_see("New shards need its signing-key", "Load signing-key shards")
+        assert not opened.sees("Review pages")
         await opened.press("a")
         await opened.wait_to_see("Load signing-key shards", "enter choose")
 
@@ -313,6 +314,7 @@ async def test_the_chosen_one_of_many_versions_is_in_view(tmp_path: Path) -> Non
         await opened.wait_to_see("new shards")
         await opened.go_to("1", "restore")
         await opened.wait_to_see("update 02")
+        assert opened.lit_version == opened.chosen_version == "update 02"
 
 
 async def test_another_backup_starts_with_its_newest_version(tmp_path: Path) -> None:
@@ -427,12 +429,14 @@ async def test_another_backup_can_be_opened_while_new_pages_are_looked_at(tmp_pa
     async with _asks(tmp_path, source=_first(tmp_path), check=check) as opened:
         await opened.wait_to_see(ASKS)
         await opened.press("y")
-        await opened.pick("Load the newer update", "update-03")
-        await opened.wait_to_see("Still reading it")
-        assert await asyncio.to_thread(begun.wait, PATIENCE)
-        await opened.open("second")
-        await opened.wait_to_see("second/", "signed, unlocked", ASKS)
-        end.set()
+        try:
+            await opened.pick("Load the newer update", "update-03")
+            await opened.wait_to_see("Still reading it")
+            assert await asyncio.to_thread(begun.wait, PATIENCE)
+            await opened.open("second")
+            await opened.wait_to_see("second/", "signed, unlocked", ASKS)
+        finally:
+            end.set()
         # What was found is for the first backup, so nothing in view tells that it has come.
         await opened.nothing_at_work()
         second = opened.host.opened_backup.source

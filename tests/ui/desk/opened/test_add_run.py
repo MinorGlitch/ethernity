@@ -59,19 +59,6 @@ async def open_ready(
         yield desk
 
 
-async def test_the_last_look_says_what_the_update_is_and_asks_nothing_again(tmp_path: Path) -> None:
-    async with open_ready(files_to_add(tmp_path)) as desk:
-        await desk.last_look()
-        assert desk.sees("Create update 03?", "1 file, 500 B, on top of update 02")
-        assert desk.sees("2 PDFs", "7 pages", "Once printed, update 03 is the newest.")
-        assert desk.sees("Create 2 PDFs", "Go back")
-        # That it is the newest was just answered.
-        assert not desk.sees("may omit a newer")
-        # The new pages are called an update.
-        await desk.wait_to_see("■ Update 03", "■ Recovery guide")
-        assert not desk.sees("■ Backup")
-
-
 async def test_a_finished_update_says_where_to_keep_it_and_leaves_nothing_behind(
     tmp_path: Path,
 ) -> None:
@@ -81,7 +68,17 @@ async def test_a_finished_update_says_where_to_keep_it_and_leaves_nothing_behind
         await desk.wait_to_see("Choose files  r")
         await desk.add("keys.txt")
         await desk.say_newest()
-        await desk.run("Update 03 is ready", "2 PDFs, 7 pages, all checked")
+        await desk.last_look()
+        assert desk.sees("Create update 03?", "1 file, 500 B, on top of update 02")
+        assert desk.sees("2 PDFs", "7 pages", "Once printed, update 03 is the newest.")
+        assert desk.sees("Create 2 PDFs", "Go back")
+        # That it is the newest was just answered.
+        assert not desk.sees("may omit a newer")
+        # The new pages are called an update.
+        await desk.wait_to_see("■ Update 03", "■ Recovery guide")
+        assert not desk.sees("■ Backup")
+        await desk.press("enter")
+        await desk.wait_for_ending("Update 03 is ready", "2 PDFs, 7 pages, all checked")
         await desk.wait_to_see("Made on your word that 02 was the last update")
         submit.assert_called_once()
         assert submit.call_args.args[0].output_dir == records / UPDATE_FOLDER
@@ -173,12 +170,23 @@ async def test_a_folder_that_was_refused_is_changed_without_adding_the_files_aga
     tmp_path: Path,
 ) -> None:
     records = files_to_add(tmp_path)
+    (tmp_path / "elsewhere").mkdir()
     async with open_ready(records, run=save_refused_at_the_end) as desk:
         await desk.run("Update 03 was not made", "Nothing was saved")
+        previous = desk.state.output_dir
         await desk.click("Choose another folder")
-        await desk.wait_to_see("Save the update in")
+        await desk.wait_to_see("Save the update in", "elsewhere")
         await desk.press("escape")
         await desk.back()
+        assert desk.state.output_dir == previous
+        assert desk.state.new_files == (records / "keys.txt",)
+
+        await desk.press("w")
+        await desk.wait_to_see("Save the update in", "elsewhere")
+        await desk.wait_to_light("records")
+        await desk.press("up", "enter")
+        await desk.back()
+        assert desk.state.output_dir == tmp_path / "elsewhere" / UPDATE_FOLDER
         assert desk.state.new_files == (records / "keys.txt",)
 
 

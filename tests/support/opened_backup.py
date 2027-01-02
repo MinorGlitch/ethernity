@@ -68,6 +68,7 @@ from ethernity.app.desk.screens import opened as open_screen
 from ethernity.app.desk.screens.opened import OpenDesk
 from ethernity.app.desk.task_types import TaskModels
 from ethernity.config.paths import DEFAULT_CONFIG_PATH
+from ethernity.formats.extension_mode import UpdateMode
 from tests.support.backups import PASSPHRASE
 from tests.support.desk import Host, OpenDialog, ScreenHost, open_desk
 from tests.support.waiting import PATIENCE, wait_for_the_test
@@ -128,6 +129,7 @@ def open_snapshot(updates: int = 2, **changes: Any) -> OpenBackupSnapshot:
         "signatures": "verified",
         "sealed": False,
         "versions": versions,
+        "update_mode": UpdateMode.CUMULATIVE if updates else None,
         "newest_works": True,
     }
     return OpenBackupSnapshot(**facts | changes)

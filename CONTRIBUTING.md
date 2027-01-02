@@ -192,6 +192,8 @@ Code pull requests run this selection on Linux, macOS and Windows with Python 3.
 runs use the selection on Linux to check the minimum supported Python version. On macOS and
 Windows the full groups already exercise these tests on 3.11. Mark a test `portability` when it
 covers a platform boundary or an asynchronous UI regression and is fast enough for this check.
+For repeated desk flows keep one representative journey here. Run every variation in the
+regular groups.
 
 Place unit tests under the package they exercise, for example `tests/unit/jobs/add_files/`.
 Desk unit tests live in `tests/unit/app/`. Use `tests/ui/desk/` for interactions with mounted

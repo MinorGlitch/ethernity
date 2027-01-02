@@ -206,7 +206,7 @@ async def test_a_theme_shows_as_soon_as_it_is_chosen(tmp_path: Path) -> None:
         await settings.desk.until(lambda: app.current_theme == NORD, "another theme")
         assert "#2e3440" in settings.desk.colours and "#eff1f5" not in settings.desk.colours
 
-        await settings.press("left", "left", "left", "left")
+        await settings.desk.press_at_once("left", "left", "left", "left")
         await settings.desk.until(lambda: app.current_theme == DESK_THEME, "the usual look")
         await settings.wait_until_saved("ui_theme", "ethernity")
 
@@ -215,9 +215,10 @@ async def test_a_wrong_file_is_told_when_it_is_chosen(tmp_path: Path) -> None:
     (tmp_path / "themes").mkdir()
     (tmp_path / "themes" / "mine.toml").write_text("", encoding="utf-8")
 
-    async with open_settings(tmp_path) as settings:
+    async with open_settings(tmp_path, text=_file(READY_MADE[-1])) as settings:
         await settings.light("Theme")
-        await settings.press(*["right"] * 7)
+        # Only the optional terminal theme can come before the user's file here.
+        await settings.desk.press_at_once("right", "right")
         await settings.wait_to_see("The theme mine can't be used: background is missing.")
         assert settings.desk.app.current_theme == DESK_THEME
 
@@ -263,9 +264,9 @@ async def test_a_terminal_that_cannot_be_asked_is_not_offered(
     # As on Windows.
     monkeypatch.setattr("ethernity.app.desk.settings.TERMINAL_CAN_BE_ASKED", False)
 
-    async with open_settings(tmp_path) as settings:
+    async with open_settings(tmp_path, text=_file(READY_MADE[-2])) as settings:
         await settings.light("Theme")
-        await settings.press(*["right"] * 6)
+        await settings.press("right", "right")
         await settings.wait_until_saved("ui_theme", READY_MADE[-1])
         assert "see-through" not in settings.row("Background")
         await settings.press("down", "right")
@@ -276,12 +277,14 @@ async def test_a_terminal_that_cannot_be_asked_is_not_offered(
     sys.platform == "win32", reason="a Windows terminal is not asked for its colours"
 )
 async def test_the_colours_of_the_terminal_wait_for_the_next_start(tmp_path: Path) -> None:
-    async with open_settings(tmp_path) as settings:
+    async with open_settings(tmp_path, text=_file(READY_MADE[-1])) as settings:
         await settings.light("Theme")
-        await settings.press(*["right"] * 6)
+        await settings.press("right")
         await settings.wait_to_see("The colours of this terminal")
         await settings.wait_until_saved("ui_theme", "terminal")
-        assert settings.desk.app.current_theme == DESK_THEME
+        await settings.desk.until(
+            lambda: settings.desk.app.current_theme == DESK_THEME, "the usual look"
+        )
         await settings.press("down")
         await settings.wait_to_see("This theme always shows the terminal")
 
@@ -301,5 +304,4 @@ async def test_the_browser_offers_only_what_it_can_show(tmp_path: Path) -> None:
     async with _themed(tmp_path, "tokyo-night", see_through=True, kind=BrowserDesk) as desk:
         await desk.press("comma")
         await desk.until(lambda: desk.sees("Tokyo Night"), "the settings")
-        assert not desk.sees("Background")
-        await desk.press("home")
+        assert "Background" not in OpenSettings(desk, tmp_path / "config.toml").names

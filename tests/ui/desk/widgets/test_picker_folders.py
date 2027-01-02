@@ -390,10 +390,12 @@ async def test_a_path_that_is_typed_while_the_first_list_comes_is_not_cut_off(
     async with open_picker(
         lambda: Picker("Open", start=records, read_folder=read_folder), first="Type a path"
     ) as opened:
-        await opened.desk.until(reading.is_set, "the first list to be read")
-        await opened.press("slash")
-        await opened.type("leg")
-        release.set()
+        try:
+            await opened.desk.until(reading.is_set, "the first list to be read")
+            await opened.press("slash")
+            await opened.type("leg")
+        finally:
+            release.set()
         await opened.wait_to_see("notes.txt")
         await opened.type("al")
         await opened.press("enter")

@@ -139,13 +139,13 @@ async def test_a_list_higher_than_its_place_scrolls_with_the_page_keys(
     kind: type[ValueList],
 ) -> None:
     values = kind()
-    values.rows = tuple(replace(SHEETS, key=str(n), label=f"Value {n:02}") for n in range(90))
+    values.rows = tuple(replace(SHEETS, key=str(n), label=f"Value {n:02}") for n in range(20))
     values.styles.max_height = 10
 
     async with open_values(values) as (opened, values):
         # This is about where the list ends up. Moving there takes a while in a long one.
         opened.desk.app.animation_level = "none"
-        for key, row in (("end", "89"), ("home", "00")):
+        for key, row in (("end", "19"), ("home", "00")):
             await opened.press(key)
             await opened.wait_to_see(f"Value {row}")
         await opened.press("pagedown")

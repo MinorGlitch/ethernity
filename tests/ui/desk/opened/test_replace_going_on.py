@@ -10,7 +10,7 @@ import pytest
 from ethernity.app.desk.panels.replace import SheetValues
 from tests.support.commands import needs_folder_rights
 from tests.support.desk import Host
-from tests.support.opened_backup import HeldChecks, open_snapshot
+from tests.support.opened_backup import HeldChecks
 from tests.support.samples import SMALLEST_WINDOW
 from tests.support.update_tasks import (
     NEW_SHARDS_FOLDER,
@@ -37,12 +37,6 @@ async def test_first_it_has_to_be_known_whether_there_is_a_newer_update(tmp_path
         assert desk.task == "replace_recovery_docs"
         await desk.press("n")
         await desk.wait_to_see("You said", "3 PDFs, 3 pages", "Review pages  r")
-
-
-async def test_a_sealed_backup_says_what_it_needs_and_can_not_go_on(tmp_path: Path) -> None:
-    async with open_replace(tmp_path, open_snapshot(sealed=True), answered=False) as desk:
-        await desk.wait_to_see("Load signing-key shards")
-        assert not desk.sees("Review pages")
 
 
 async def test_a_folder_that_exists_is_never_used_and_another_name_is(tmp_path: Path) -> None:

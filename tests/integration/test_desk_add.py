@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 from pypdf import PdfReader
 
 from ethernity.app.desk.screens.run import RunScreen
@@ -12,8 +11,6 @@ from ethernity.jobs.add_files.service import AddFilesExecutionResult
 from tests.support.commands import backup_folder, run_command
 from tests.support.desk import Host, contents
 from tests.support.opened_backup import open_backup
-
-pytestmark = pytest.mark.portability
 
 
 def pages(folder: Path) -> int:

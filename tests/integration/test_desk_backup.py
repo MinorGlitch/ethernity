@@ -18,8 +18,6 @@ from ethernity.jobs.shared.backup_facts import BackupResult
 from tests.support.commands import run_command
 from tests.support.desk import contents, desk, open_desk, quick_clock, some_records
 
-pytestmark = pytest.mark.portability
-
 PASSPHRASE = "Violet7 orchard Lantern42"
 
 
@@ -42,6 +40,7 @@ async def make_backup(records: Path) -> None:
             assert f".{os.sep}" not in opened.text.split()
 
 
+@pytest.mark.portability
 async def test_a_backup_made_on_the_desk_is_restored_from_its_pages_and_two_sheets(
     tmp_path: Path,
 ) -> None:
@@ -93,7 +92,8 @@ async def make_backup_with_own_passphrase(records: Path, said: dict[str, str]) -
             await opened.press("tab", "left", "left", "left", "p")
             await opened.until(lambda: opened.sees("Your own passphrase"), "the question")
             for _ in range(2):
-                await opened.press(*("space" if key == " " else key for key in PASSPHRASE), "enter")
+                await opened.type(PASSPHRASE)
+                await opened.press("enter")
             await opened.until(lambda: opened.sees("your own"), "the passphrase to be taken")
             assert opened.tasks.backup.passphrase == PASSPHRASE
             note("choices")

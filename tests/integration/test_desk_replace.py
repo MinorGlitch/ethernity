@@ -4,14 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from ethernity.jobs.replace.service import ReplacementResult
 from tests.support.commands import backup_folder, run_command
 from tests.support.desk import Host, contents
 from tests.support.opened_backup import open_backup
-
-pytestmark = pytest.mark.portability
 
 
 async def make_new_sheets(backup: Path, old: tuple[str, str]) -> None:

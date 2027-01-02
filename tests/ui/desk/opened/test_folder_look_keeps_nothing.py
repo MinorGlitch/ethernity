@@ -13,9 +13,15 @@ from tests.support.backups import PASSPHRASE, small_backup, write_scans
 from tests.support.opened_backup import open_backup
 
 
-@pytest.mark.portability
-@pytest.mark.parametrize("goes_on", [False, True], ids=["same task", "another task"])
-@pytest.mark.parametrize("task", ["restore", "rebuild"])
+@pytest.mark.parametrize(
+    "task,goes_on",
+    [
+        pytest.param("restore", True, marks=pytest.mark.portability),
+        ("restore", False),
+        ("rebuild", True),
+        ("rebuild", False),
+    ],
+)
 async def test_opening_another_backup_releases_the_previous_inputs_and_recovery(
     task: OpenTask, goes_on: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -147,12 +147,21 @@ async def rebuilding(
 async def test_print_changes_neither_repack_nor_look_for_sheets_again(
     tmp_path: Path, work: CountedWork, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    loaded: list[weakref.ReferenceType[BackupFile]] = []
+
+    def read(run: RebuildRequest) -> RebuiltContents:
+        contents = read_contents(run)
+        loaded.extend(weakref.ref(item) for item in contents.files)
+        return contents
+
+    monkeypatch.setattr(rebuild_panel, "read_contents", read)
     look = Mock(wraps=source_assessment.source_files_version)
     monkeypatch.setattr(source_assessment, "source_files_version", look)
     async with rebuilding(tmp_path, work) as opened:
         look.reset_mock()
         await change_design(opened)
         assert await pages(opened) is not None
+        assert loaded and all(file() is None for file in loaded)
         look.assert_not_called()
         assert work.take().packs == 0
         rebuild_to_run(opened.tasks.rebuild, tmp_path)
@@ -213,20 +222,3 @@ async def test_size_warning_survives_a_design_change(
         await change_design(opened)
         assert await pages(opened) is None
         await opened.wait_to_see("Too much for one backup")
-
-
-async def test_rebuild_releases_the_files_prepared_for_a_count(
-    tmp_path: Path, work: CountedWork, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    loaded: list[weakref.ReferenceType[BackupFile]] = []
-
-    def read(run: RebuildRequest) -> RebuiltContents:
-        contents = read_contents(run)
-        loaded.extend(weakref.ref(item) for item in contents.files)
-        return contents
-
-    monkeypatch.setattr(rebuild_panel, "read_contents", read)
-    async with rebuilding(tmp_path, work) as opened:
-        await change_design(opened)
-        assert await pages(opened) is not None
-        assert loaded and all(file() is None for file in loaded)

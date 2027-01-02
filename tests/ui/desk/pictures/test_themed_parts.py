@@ -12,8 +12,6 @@ from textual.color import Color
 from textual.containers import Container, VerticalScroll
 
 from ethernity.app.desk import palettes
-from ethernity.app.desk.app import DeskApp
-from ethernity.app.desk.backup_edits import edit_files
 from ethernity.app.desk.look import DESK_THEME, contrast, theme_of
 from ethernity.app.desk.opening.backup_snapshot import Way
 from ethernity.app.desk.pictures.files import FilesFacts, FilesPicture
@@ -24,7 +22,6 @@ from ethernity.app.desk.pictures.wall import PageWall
 from ethernity.app.desk.printing.page_sketch import PageSketch, PrintedDocument, page_sketch
 from ethernity.app.desk.printing.page_test import TestedPaper as Paper
 from ethernity.app.desk.widgets.ways import WayList
-from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from tests.support.cells import (
     LARGE_ROOM,
     SMALL_ROOM,
@@ -37,7 +34,8 @@ from tests.support.cells import (
     pile,
     stand,
 )
-from tests.support.desk import Desk, open_desk
+from tests.support.desk import Desk
+from tests.support.screens import open_new_backup
 from tests.support.update_tasks import open_replace
 
 READY_MADE = [name for name in palettes.names() if name not in (palettes.USUAL, palettes.TERMINAL)]
@@ -215,11 +213,10 @@ def _spare(desk: Desk) -> tuple[str, str]:
 async def test_a_spare_sheet_of_a_new_backup_can_be_seen(
     tmp_path: Path, subtests: pytest.Subtests
 ) -> None:
-    (tmp_path / "will.txt").write_text("the house goes to Ada")
-    async with open_desk(DeskApp(settings_file=DEFAULT_CONFIG_PATH)) as desk:
-        edit_files(desk.tasks.backup, (tmp_path / "will.txt",), True)
-        await desk.open_new_backup()
-        await _check_spare(desk, subtests)
+    file = tmp_path / "will.txt"
+    file.write_text("the house goes to Ada")
+    async with open_new_backup(tmp_path, marked=[file]) as backup:
+        await _check_spare(backup.desk, subtests)
 
 
 async def test_a_spare_sheet_to_replace_can_be_seen(

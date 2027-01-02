@@ -4,15 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 from pypdf import PdfReader
 
 from ethernity.jobs.shared.backup_facts import BackupResult
 from tests.support.commands import backup_folder, run_command
 from tests.support.desk import Host, contents
 from tests.support.opened_backup import open_backup
-
-pytestmark = pytest.mark.portability
 
 SIZE = "384"
 

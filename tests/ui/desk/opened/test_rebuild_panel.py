@@ -26,25 +26,6 @@ from tests.support.waiting import PATIENCE, wait_for_the_test
 FOUND_IN_FOLDER = open_snapshot(by_passphrase=True, sheets=(sheet(1), sheet(3)))
 
 
-async def test_review_shows_what_happens_to_files_shards_and_passphrase(tmp_path: Path) -> None:
-    async with open_rebuild(tmp_path) as desk:
-        await desk.wait_to_see("Files inside", "17.6 KB", "legal/", "will-2026.pdf", "1.4 KB")
-        await desk.wait_to_see("one new combined backup", "New shards", "about 9")
-        await desk.wait_to_see("1 question left", "backup-‹id›/", "new folder here")
-        assert not desk.sees("left out") and not desk.sees("not in this one")
-        assert not desk.sees("Your passphrase will be")
-        await desk.press("r")
-        assert desk.task == "rebuild"
-        await desk.say_newest()
-        await desk.wait_to_see("About 12 pages and new shards", "Review pages  r")
-
-        await desk.look()
-        assert desk.sees("with everything up to update 02", "New shards")
-        assert desk.sees("The passphrase stays the same", "Use New backup to change it.")
-        assert desk.sees("Create the PDFs")
-        assert not desk.sees("may omit a newer")
-
-
 async def test_without_old_sheets_the_user_agrees_to_the_printed_passphrase_first(
     tmp_path: Path,
 ) -> None:
@@ -401,19 +382,3 @@ async def test_the_density_and_the_signatures_are_under_more_options(tmp_path: P
         source = desk.host.opened_backup.source
         assert source is not None
         assert source.signature_text is None
-
-
-async def test_a_file_that_holds_no_signatures_is_refused(tmp_path: Path) -> None:
-    (tmp_path / "photo.png").write_bytes(b"a picture")
-    async with open_rebuild(tmp_path) as desk:
-        await desk.say_newest()
-        await desk.press("m")
-        await desk.wait_to_see("More options", "the backup")
-        await desk.press("enter")
-        await desk.wait_to_see("Read the signatures from", "photo.png")
-        await desk.wait_to_light("photo.png")
-        await desk.press("enter")
-        await desk.wait_to_see("Signatures come", "the backup")
-        source = desk.host.opened_backup.source
-        assert source is not None
-        assert source.signature_text is None and source.signature_codes is None

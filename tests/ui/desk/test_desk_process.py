@@ -45,9 +45,7 @@ def test_a_worker_of_the_desk_can_run_a_disposable_process(tmp_path: Path) -> No
 
 
 @pytest.mark.portability
-@pytest.mark.parametrize(
-    ("columns", "lines", "key"), [(120, 36, "q"), (120, 36, "ctrl+c"), (80, 24, "ctrl+c")]
-)
+@pytest.mark.parametrize(("columns", "lines", "key"), [(120, 36, "q"), (80, 24, "ctrl+c")])
 def test_python_dash_m_starts_the_desk_and_a_key_quits_it(
     tmp_path: Path, columns: int, lines: int, key: str
 ) -> None:

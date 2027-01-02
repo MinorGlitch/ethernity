@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import random
-from contextlib import closing
+from contextlib import chdir, closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -11,18 +11,18 @@ import pypdfium2 as pdfium
 import pytest
 from textual import constants
 
+from ethernity.app.desk.defaults import load_saved_settings
 from ethernity.app.desk.opening.backup_reader import read_backup
 from ethernity.app.desk.opening.backup_snapshot import BackupSource
 from ethernity.app.desk.opening.open_backup import OpenBackup
 from ethernity.app.desk.opening.papers import Asked, PapersFacts
 from ethernity.app.desk.opening.scanned_files import ScannedFiles
 from ethernity.app.desk.screens.run import RunScreen
+from ethernity.config.paths import DEFAULT_CONFIG_PATH
 from ethernity.jobs.shared.recovery.service import RestoreResult
 from tests.support.commands import backup_folder
-from tests.support.desk import Host, contents
+from tests.support.desk import Host, contents, open_desk
 from tests.support.opened_backup import OpenedBackup, open_backup
-
-pytestmark = pytest.mark.portability
 
 PASSPHRASE = "Violet7 orchard Lantern42"
 
@@ -43,16 +43,22 @@ async def restore(desk: OpenedBackup) -> None:
 async def restore_with_sheets(backup: Path, names: tuple[str, str]) -> None:
     """Load the first sheet of three and then the last one, as they turn up."""
 
-    async with open_backup(backup, host=Host()) as desk:
-        await desk.open("qr_document.pdf")
-        await desk.wait_to_see("signed, locked", "No shards yet", timeout=120)
-        first, second = names
-        await desk.press("a")
-        await desk.pick("Load shards", first)
-        await desk.wait_to_see("1 of 2 shards", "shard 2 or 3", timeout=120)
-        await desk.press("a")
-        await desk.pick("Load shards", second)
-        await restore(desk)
+    with chdir(backup):
+        host = Host()
+        async with open_desk(host) as home:
+            host.apply_defaults(load_saved_settings(DEFAULT_CONFIG_PATH))
+            await home.press("r")
+            await home.until(lambda: home.open_task == "restore", "Restore from Home")
+            desk = OpenedBackup(home, host)
+            await desk.open("qr_document.pdf")
+            await desk.wait_to_see("signed, locked", "No shards yet", timeout=120)
+            first, second = names
+            await desk.press("a")
+            await desk.pick("Load shards", first)
+            await desk.wait_to_see("1 of 2 shards", "shard 2 or 3", timeout=120)
+            await desk.press("a")
+            await desk.pick("Load shards", second)
+            await restore(desk)
 
 
 async def test_a_backup_is_restored_on_the_desk_with_two_of_its_sheets(
@@ -84,7 +90,7 @@ async def restore_with_passphrase(folder: Path, said: list[str]) -> None:
         await desk.wait_to_see("signed, locked", "Unlock it first", timeout=120)
         await desk.press("p")
         await desk.wait_to_see("Type the passphrase", "enter go on")
-        await desk.press(*("space" if letter == " " else letter for letter in PASSPHRASE))
+        await desk.type(PASSPHRASE)
         note()
         await desk.press("enter")
         await desk.wait_until_gone("Type the passphrase")

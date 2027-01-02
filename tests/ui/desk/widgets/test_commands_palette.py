@@ -84,21 +84,9 @@ async def test_a_changed_group_of_settings_can_be_put_back(tmp_path: Path) -> No
         await settings.command("Put back: Paper")
         await settings.wait_until_saved("page_size", "A4")
         assert settings.saved("ui_quiet") is True
-
-
-async def test_the_commands_of_settings_are_only_there(tmp_path: Path) -> None:
-    async with open_settings(tmp_path) as settings:
-        assert "Copy the path of the settings file" in await open_commands(settings.desk)
-        await settings.press("escape", "escape")
+        await settings.press("escape")
         await settings.wait_to_see("backups that live on paper")
         assert "settings file" not in await open_commands(settings.desk)
-
-
-async def test_the_path_of_the_settings_file_can_be_copied(tmp_path: Path) -> None:
-    async with open_settings(tmp_path) as settings:
-        await settings.command("Copy the path of the settings file")
-        await settings.wait_to_see("Sent to the clipboard.")
-        assert settings.desk.app.clipboard == str(settings.file)
 
 
 @pytest.mark.parametrize("name", ["a[", "x[red]y"])
