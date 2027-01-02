@@ -49,14 +49,18 @@ def test_recovery_tries_exact_legacy_secret_before_normalized_fallback() -> None
     decrypt.assert_called_once_with(ciphertext, _SPACED)
 
 
-def test_recovery_does_not_retry_malformed_ciphertext() -> None:
-    error = AgeError(backend="pyrage", detail="failed to fill whole buffer")
+def test_recovery_does_not_retry_malformed_ciphertext(encrypted_with_secret: bytes) -> None:
+    truncated = encrypted_with_secret[:-1]
     with (
-        mock.patch.object(age_runtime, "_decrypt_with_pyrage", side_effect=error) as decrypt,
-        pytest.raises(ValueError, match="decryption failed"),
+        mock.patch.object(
+            age_runtime,
+            "_decrypt_with_pyrage_worker",
+            side_effect=OSError("failed to fill whole buffer"),
+        ) as decrypt,
+        pytest.raises(ValueError, match="^decryption failed$"),
     ):
-        decrypt_bytes(b"malformed", passphrase=_SPACED)
-    decrypt.assert_called_once_with(b"malformed", _SPACED)
+        decrypt_bytes(truncated, passphrase=_SPACED)
+    decrypt.assert_called_once_with(truncated, _SPACED, mock.ANY)
 
 
 def test_decrypt_preserves_resource_policy_rejection() -> None:

@@ -182,11 +182,15 @@ def test_expected_head_pin_is_normalized_and_enforced() -> None:
 
 
 def test_missing_ancestor_cannot_be_used_as_an_append_source(tmp_path: Path) -> None:
-    frames = (*_frames(RAW_CHAIN, "root"), *_frames(RAW_CHAIN, "extension_02"))
+    history = backups.small_backup(updates=2, mode=UpdateMode.INCREMENTAL)
+    frames = (*history.original.signed, *history.updates[1].signed)
 
     with pytest.raises(AddFilesError) as caught:
         open_update_source(
-            _request(payloads_file=backups.write_codes(tmp_path / "codes.txt", frames))
+            _request(
+                payloads_file=backups.write_codes(tmp_path / "codes.txt", frames),
+                passphrase=backups.PASSPHRASE,
+            )
         )
     assert caught.value.code == issue_codes.RECOVERY_HEAD_UNTRUSTED
 
@@ -212,9 +216,12 @@ def test_authenticated_forks_cannot_be_used_as_an_append_source(tmp_path: Path) 
 def test_invalid_authentication_cannot_be_used_as_an_append_source(
     tmp_path: Path, role: str
 ) -> None:
+    original = _frames()
+    codes = backups.write_codes(tmp_path / "codes.txt", original)
+    assert open_update_source(_request(payloads_file=codes)).chain.head_index == 1
     doc_id = bytes.fromhex(_hash(_frames(name=role))[:16])
     frames = []
-    for frame in _frames():
+    for frame in original:
         if frame.frame_type == FrameType.AUTH and frame.doc_id == doc_id:
             auth = decode_auth_payload(frame.data)
             signature = bytes([auth.signature[0] ^ 1]) + auth.signature[1:]
@@ -226,10 +233,15 @@ def test_invalid_authentication_cannot_be_used_as_an_append_source(
             )
         frames.append(frame)
 
-    with pytest.raises(AddFilesError):
+    with pytest.raises(AddFilesError, match="invalid auth signature") as caught:
         open_update_source(
-            _request(payloads_file=backups.write_codes(tmp_path / "codes.txt", frames))
+            _request(payloads_file=backups.write_codes(tmp_path / "tampered.txt", frames))
         )
+    assert caught.value.code == (
+        issue_codes.AUTH_SIGNATURE_INVALID
+        if role == "root"
+        else issue_codes.RECOVERY_HEAD_UNTRUSTED
+    )
 
 
 def test_sealed_root_cannot_be_used_as_an_append_source(tmp_path: Path) -> None:
@@ -288,8 +300,9 @@ def test_insufficient_root_shards_do_not_produce_append_authority(tmp_path: Path
     assert caught.value.code == issue_codes.PASSPHRASE_SHARDS_UNDER_QUORUM
 
 
-def test_wrong_passphrase_does_not_produce_append_authority() -> None:
-    request = _request(passphrase="wrong passphrase")
+def test_wrong_passphrase_does_not_produce_append_authority(tmp_path: Path) -> None:
+    codes = backups.write_codes(tmp_path / "codes.txt", backups.small_backup(updates=1).signed)
+    request = _request(payloads_file=codes, passphrase="wrong passphrase")
     with pytest.raises(AddFilesError) as caught:
         open_update_source(request)
     assert caught.value.code == "UNLOCK_FAILED"

@@ -22,13 +22,14 @@ from ethernity.core.execution_control import OperationCancelled
 from ethernity.crypto.sharding import decode_shard_payload, encode_shard_payload
 from ethernity.crypto.signing import decode_auth_payload, encode_auth_payload
 from ethernity.encoding.framing import Frame
+from ethernity.formats.extension_mode import UpdateMode
 from ethernity.jobs.shared.recovery import frame_inputs, keys, root_selection
 from ethernity.jobs.shared.recovery.frame_inputs import frames_from_payloads
 from ethernity.jobs.shared.recovery.inputs import RecoveryInputs
 from ethernity.jobs.shared.recovery.planning import RecoveryPlan
 from ethernity.jobs.shared.recovery.service import RestoreResult
 from ethernity.jobs.shared.recovery.session import RecoverySession
-from tests.support.backups import FILES, PASSPHRASE, small_backup
+from tests.support.backups import FILES, PASSPHRASE, UPDATES, small_backup, write_codes
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
@@ -190,36 +191,31 @@ def test_generated_check_removes_partial_plaintext_when_recovery_does_not_finish
 def test_generated_check_preserves_root_and_update_ancestry_from_payload_inputs(
     monkeypatch: pytest.MonkeyPatch, temporary_checks, tmp_path: Path
 ) -> None:
-    chain = _FIXTURES / "v1_2/extension_golden/raw/large_raw_two_extension_chain"
-    snapshot = json.loads((chain / "snapshot.json").read_text(encoding="utf-8"))
-    new_frames = tuple(frames_from_payloads(str(chain / "extension_02_payloads.txt")))
-    _scan_frames(monkeypatch, new_frames)
-    earlier = tmp_path / "earlier.txt"
-    earlier.write_text(
-        "\n".join(
-            (chain / file).read_text(encoding="utf-8")
-            for file in ("root_payloads.txt", "extension_01_payloads.txt")
-        ),
-        encoding="utf-8",
-    )
-    original_contents = earlier.read_bytes()
+    # The latest update must actually need the earlier one.
+    history = small_backup(updates=2, mode=UpdateMode.INCREMENTAL)
+    root, first, last = history.documents
+    _scan_frames(monkeypatch, last.signed)
+    earlier = write_codes(tmp_path / "earlier.txt", (*root.signed, *first.signed))
+    sheets = write_codes(tmp_path / "sheets.txt", history.sheets()[:2])
+    original_contents = {path: path.read_bytes() for path in (earlier, sheets)}
 
     result = check_generated_recovery(
         GeneratedRecoveryCheckRequest(
             documents=(Path("new-update.pdf"),),
             base_inputs=RecoveryInputs(
                 payloads_file=earlier,
-                recovery_payload_files=[chain / "root_shard_payloads_threshold.txt"],
+                recovery_payload_files=[sheets],
             ),
-            expected_head_doc_hash=snapshot["extension_doc_hashes"]["extension_02"],
+            expected_head_doc_hash=last.fingerprint,
         )
     )
 
-    assert result.file_count == 3
-    assert result.total_bytes == 40960 + 20480 + 28672
+    expected = FILES | UPDATES[0] | UPDATES[1]
+    assert dict(result.files) == {name: len(data) for name, data in expected.items()}
+    assert result.file_count == len(expected)
+    assert result.total_bytes == sum(map(len, expected.values()))
     assert result.recovery_sheet_count == 2
-    assert list(tmp_path.iterdir()) == [earlier]
-    assert earlier.read_bytes() == original_contents
+    assert {path: path.read_bytes() for path in tmp_path.iterdir()} == original_contents
 
 
 def test_generated_check_requires_document_paths(temporary_checks) -> None:
