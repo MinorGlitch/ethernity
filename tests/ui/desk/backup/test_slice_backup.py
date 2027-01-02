@@ -277,6 +277,15 @@ async def test_enter_and_a_key_that_quits_never_give_a_run_and_the_question(
         await opened.open_new_backup()
         await opened.review()
         await opened.press_at_once(first, second)
+        # Enter can also choose Stay and put us back on the review.
+        await opened.until(
+            lambda: (
+                opened.app.busy
+                or opened.sees(QUESTION)
+                or opened.sees("Create this backup?", "enter go")
+            ),
+            "the run, the quit question or the review after Stay",
+        )
         assert not opened.closed
         if opened.app.busy:
             assert not opened.sees(QUESTION)
@@ -284,6 +293,5 @@ async def test_enter_and_a_key_that_quits_never_give_a_run_and_the_question(
             await opened.until(lambda: opened.sees("Files are being written"), "the reason")
             assert not opened.closed
         else:
-            # Enter can also choose Stay and put us back on the review.
             assert opened.sees(QUESTION) or opened.sees("Create this backup?", "enter go")
             assert run.states == []
