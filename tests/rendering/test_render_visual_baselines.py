@@ -64,6 +64,7 @@ def test_cli_exports_readable_kit_pages_in_order(tmp_path):
 
     assert manifest["schema_version"] == 10
     assert case["case_id"] == "forge/kit@a5"
+    assert case["direct_supported"] and render["renderer"] == "direct"
     assert case["diagnostics"] == []
     pdf_path = tmp_path / render["pdf_path"]
     assert len(reference) == len(PdfReader(pdf_path).pages)

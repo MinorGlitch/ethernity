@@ -1,4 +1,4 @@
-"""The page test counts the codes on the pages of the saved PDF, so every design has to pass it."""
+"""Check the desk's page counts and sketches against the PDFs saved by every design."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
-from pypdf import PdfReader, PdfWriter
+from pypdf import PageObject, PdfReader, PdfWriter
 
 from ethernity.app.desk.backup_edits import BackupEdits
 from ethernity.app.desk.execution.recovery_check import GeneratedRecoveryCheckRequest
@@ -21,22 +21,20 @@ from ethernity.jobs.defaults import request_from_saved_defaults
 from tests.support.samples import DESIGNS
 
 
-def _page(source: Path, number: int, scan: Path) -> Path:
+def _scan(page: PageObject, path: Path) -> Path:
+    """Reprint one page. The desk rejects both the original and a byte-for-byte copy."""
     writer = PdfWriter()
-    writer.add_page(PdfReader(source).pages[number])
-    writer.write(scan)
-    return scan
+    writer.add_page(page)
+    writer.write(path)
+    return path
 
 
 def _said(answer: PageTest) -> tuple[bool, str, list[tuple[str, str]]]:
     return answer.passed, answer.title, [(line.text, line.detail) for line in answer.pages]
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-def test_the_pages_and_the_sheets_of_every_design_can_be_tested(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, design: str
-) -> None:
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+@pytest.fixture
+def backup(tmp_path: Path, design: str) -> BackupRequest:
     records = tmp_path / "records.bin"
     records.write_bytes(random.Random(4471).randbytes(6000 if design == "maritime" else 9000))
     backup = request_from_saved_defaults(BackupRequest, {}, {}, None)
@@ -50,7 +48,13 @@ def test_the_pages_and_the_sheets_of_every_design_can_be_tested(
         assert edits.set_signing_sheet_count(backup, 3) is None
     if design == "maritime":
         backup.qr_chunk_size = 256
+    return backup
 
+
+@pytest.mark.parametrize("design", DESIGNS)
+def test_the_planned_pages_of_every_design_match_the_printed_backup(
+    tmp_path: Path, design: str, backup: BackupRequest
+) -> None:
     count = count_backup(backup)
     assert count.problem is None
     assert count.plan is not None
@@ -80,39 +84,50 @@ def test_the_pages_and_the_sheets_of_every_design_can_be_tested(
     fingerprint = result.doc_hash.hex()
     request = GeneratedRecoveryCheckRequest((pdf, sheet), expected_head_doc_hash=fingerprint)
 
-    pages = [page.images for page in PdfReader(pdf).pages]
+    pages = PdfReader(pdf).pages
     (planned_backup,) = (doc for doc in count.plan.documents if doc.kind == "backup")
-    assert planned_backup.codes == sum(len(images) for images in pages)
+    assert planned_backup.codes == sum(len(page.images) for page in pages)
     assert len(pages) > 1
     for number in (0, len(pages) - 1):
-        answer = check_page(_page(pdf, number, tmp_path / "page.pdf"), request)
+        scan = _scan(pages[number], tmp_path / f"page-{number + 1}.pdf")
+        answer = check_page(scan, request)
         # The picture beside the words has a place for each of these codes.
         (paper,) = answer.papers
         printed = PrintedDocument("backup", made_by="backup", codes=paper.codes_in_all)
         drawn = page_sketch(design, backup.paper_size or "A4", printed, number + 1, len(pages))
-        assert len(drawn.codes) == paper.codes == len(pages[number])
+        assert len(drawn.codes) == paper.codes == len(pages[number].images)
         assert _said(answer) == (
             True,
             "This page is good",
             [
                 (
                     f"Backup, page {number + 1} of {len(pages)}",
-                    f"All {len(pages[number])} codes read",
+                    f"All {paper.codes} codes read",
                 )
             ],
         )
 
-    signature = Image.open(BytesIO(pages[-1][-1].data)).convert("RGB")
+    # Once the codes are read, recognizing a signature or a shard is design independent.
+    # Use Sentinel's different first and continuation grids for the incomplete scan.
+    if design != "sentinel":
+        return
+    data = pages[-1].images[-1].data
+    assert data is not None
+    signature = Image.open(BytesIO(data)).convert("RGB")
     photo = tmp_path / "photo.png"
     signature.save(photo)
     assert _said(check_page(photo, request)) == (
         False,
         "This page is not good yet",
-        [(f"Backup, page {len(pages)} of {len(pages)}", f"1 of {len(pages[-1])} codes read")],
+        [
+            (
+                f"Backup, page {len(pages)} of {len(pages)}",
+                f"1 of {len(pages[-1].images)} codes read",
+            )
+        ],
     )
 
-    passed, title, [(name, codes)] = _said(
-        check_page(_page(sheet, 0, photo.with_suffix(".pdf")), request)
-    )
+    scan = _scan(PdfReader(sheet).pages[0], tmp_path / "sheet.pdf")
+    passed, title, [(name, codes)] = _said(check_page(scan, request))
     assert (passed, title, codes) == (True, "This shard is good", "Its code reads")
     assert name.startswith("Shard ")

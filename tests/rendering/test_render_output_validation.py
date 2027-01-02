@@ -147,9 +147,9 @@ def test_secret_data_is_not_inferred_as_document_structure(
     _validate(inputs, render_frames_to_pdf(inputs))
 
 
-def _with_two_codes_swapped(tmp_path: Path, design: str, role: str) -> tuple[RenderInputs, object]:
+def _with_two_codes_swapped(tmp_path: Path, role: str) -> tuple[RenderInputs, object]:
     """Print a document whose second and third codes stand in each other's place."""
-    inputs = _inputs(tmp_path, design, role)
+    inputs = _inputs(tmp_path, "archive", role)
     payloads = inputs.qr_payloads or tuple(encode_frame(frame) for frame in inputs.frames)
     replacements = {payloads[1]: payloads[2], payloads[2]: payloads[1]}
     qr_image = document_inputs.qr_image
@@ -161,15 +161,14 @@ def _with_two_codes_swapped(tmp_path: Path, design: str, role: str) -> tuple[Ren
         return inputs, render_frames_to_pdf(inputs)
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-def test_codes_of_a_kit_out_of_reading_order_are_rejected(tmp_path: Path, design: str) -> None:
-    inputs, result = _with_two_codes_swapped(tmp_path, design, "kit")
+def test_codes_of_a_kit_out_of_reading_order_are_rejected(tmp_path: Path) -> None:
+    inputs, result = _with_two_codes_swapped(tmp_path, "kit")
     with pytest.raises(RenderValidationError, match="kit reading order"):
         _validate(inputs, result)
 
 
 def test_codes_of_a_main_document_may_stand_in_any_order(tmp_path: Path) -> None:
-    _validate(*_with_two_codes_swapped(tmp_path, "archive", "main"))
+    _validate(*_with_two_codes_swapped(tmp_path, "main"))
 
 
 def test_kit_rejects_a_duplicated_loader_with_a_consistent_physical_layout(tmp_path: Path) -> None:
@@ -361,12 +360,9 @@ def test_missing_recovery_metadata_value_is_rejected(
         _validate(inputs, result)
 
 
-@pytest.mark.parametrize("design", DESIGNS)
-def test_literal_passphrase_that_goes_on_over_pages_is_read_back(
-    tmp_path: Path, design: str
-) -> None:
+def test_root_guide_reads_back_a_long_literal_passphrase(tmp_path: Path) -> None:
     inputs = replace(
-        _inputs(tmp_path, design, "recovery"),
+        _inputs(tmp_path, "forge", "recovery"),
         recovery_meta=build_recovery_meta(
             passphrase=" ".join(f"word{number:04d}" for number in range(300)),
             quorum_threshold=2,

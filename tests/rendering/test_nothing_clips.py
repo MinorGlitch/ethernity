@@ -99,9 +99,18 @@ def _long_values(tmp_path, design, kind, size):
 def test_long_values_are_printed_whole(tmp_path, design, kind, size):
     inputs = _long_values(tmp_path, design, kind, size)
     result = render_frames_to_pdf(inputs)
-    assert layout_faults(result.layout_report) == []
+    layout = result.layout_report
+    assert layout is not None and layout_faults(layout) == []
     if kind == "recovery":
         validate_rendered_pdf_document(inputs=inputs, result=result, document_label=kind)
+        # Fallback text alone can span pages. The passphrase itself must continue.
+        passphrase_pages = {
+            page.page_number
+            for page in layout.pages
+            for part in page.components
+            if part.text_metadata and part.text_metadata.role == "recovery_passphrase"
+        }
+        assert len(passphrase_pages) > 1
     else:
         ids = [
             line
