@@ -186,7 +186,7 @@ async def test_many_papers_can_be_scrolled_during_the_look(tmp_path: Path) -> No
 
 
 async def test_a_fault_in_the_run_itself_closes_the_app_with_a_report(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     ended: list[bool] = []
 
@@ -201,6 +201,6 @@ async def test_a_fault_in_the_run_itself_closes_the_app_with_a_report(
             await run.desk.until(lambda: run.desk.closed, "the desk to close")
             ended.append(run.ending is None)
     assert ended == [True]
-    report = capsys.readouterr().err
+    report = capfd.readouterr().err
     assert "no_such_part" in report
     assert PASSPHRASE not in report

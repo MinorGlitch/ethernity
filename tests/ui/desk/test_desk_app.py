@@ -410,12 +410,13 @@ class Fails(ModalScreen[None]):
         raise RuntimeError(f"unexpected failure after {len(passphrase)} characters")
 
 
-async def test_a_crash_report_holds_no_values(capsys: pytest.CaptureFixture[str]) -> None:
+async def test_a_crash_report_holds_no_values(capfd: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(RuntimeError, match="unexpected failure"):
         async with desk() as opened:
             await opened.show(Fails())
             await opened.press("x")
-    report = capsys.readouterr().err
+    # Headless Textual can write to sys.__stderr__ while the app is shutting down.
+    report = capfd.readouterr().err
     assert "RuntimeError: unexpected failure after 28 characters" in report
     # The name alone: a long path of the checkout wraps the line right before it.
     assert "action_fail" in report
